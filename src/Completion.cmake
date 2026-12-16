@@ -15,7 +15,8 @@ install(FILES "${catalog}" "${map_data}/NOTICE.txt" "${map_data}/JC2MapViewer/Li
     DESTINATION JC2PanauMapTools)
 
 if(BUILD_TESTING)
-    add_executable(CompletionTests tests/CompletionTests.cpp)
+    add_executable(CompletionTests tests/CompletionTests.cpp src/Radar.cpp)
+    target_include_directories(CompletionTests PRIVATE "${JC2_COMPOSITION_SDK}")
     add_dependencies(CompletionTests CompletionData)
     target_compile_features(CompletionTests PRIVATE cxx_std_20)
     target_compile_definitions(CompletionTests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

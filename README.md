@@ -6,6 +6,8 @@ Pan at the screen edges and drag empty space on the PDA and beacon drop maps. Sc
 
 [Install and test](INSTALL.md)
 
+Enable Radar Dots to show nearby targets on the minimap. Requires JC2 Asset Composition 0.7.7 or later.
+
 ## Build
 
 Use Python 3.10 or later, PowerShell 7.4 or later, CMake and Visual Studio with Win32 C++ support. Keep Asset Composition and Vortex Extension beside this project.

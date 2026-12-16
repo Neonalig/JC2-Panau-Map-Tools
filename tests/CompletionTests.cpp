@@ -1,4 +1,5 @@
 #include "../src/Completion.cpp"
+#include "../src/Radar.h"
 #include <cstdio>
 
 namespace
@@ -130,6 +131,58 @@ bool CheckClock()
         clock.Step(1206, 1000) == fallback && clock.Step(1210, 0) == fallback;
 }
 
+bool CheckRadar()
+{
+    BYTE widget[0x210]{}, parent[0x60]{};
+    const auto ptr = reinterpret_cast<Address>(widget);
+    Put(ptr + 0x70, reinterpret_cast<Address>(parent));
+    widget[0x94] = 255;
+    widget[0x98] = 2;
+    Put(ptr + 0x50, 0.75f);
+    Put(ptr + 0x54, 0.5f);
+    Put(ptr + 0x60, 0.125f);
+    Put(ptr + 0x64, 0.25f);
+    Put(ptr + 0xd4, 0.125f);
+    Put(ptr + 0xd8, 0.5f);
+    Put(ptr + 0xe4, 3584.f);
+    Put(ptr + 0x128, -15000.f);
+    Put(ptr + 0x130, 2000.f);
+    Put(ptr + 0x160, 0.5f);
+    maptools::Radar view;
+    if (view.Read(widget))
+        return false;
+    parent[0x5c] = 2;
+    jc2::Placement rect{};
+    if (!view.Read(widget) || view.range != 896 || !view.Place(2160, 1080, rect) ||
+        rect.x != 1620 || rect.y != 540 || rect.width != 270 || rect.height != 270)
+        return false;
+    static maptools::Radar::Pixels pixels;
+    const std::vector<maptools::Point> points{
+        {1832, 18384, Dot::Faction, 1}, {1384, 17936, Dot::Resource, 0.5f},
+        {1384, 19280, Dot::Destructible, 1}, {1384, 18384, Dot::SAM, 0}};
+    if (view.Paint(points, pixels) != 2 || pixels[128 * 256 + 192] != 0xff10ff40 ||
+        pixels[64 * 256 + 128] != 0x80808080)
+        return false;
+    Put(ptr + 0x158, 0.5f);
+    Put(ptr + 0x160, 0.f);
+    Put(ptr + 0xd8, 0.25f);
+    widget[0x94] = 128;
+    if (!view.Read(widget) || view.range != 1792 || view.Paint(points, pixels) != 3 ||
+        pixels[128 * 256 + 192] || pixels[160 * 256 + 128] != 0x80088020 ||
+        pixels[128 * 256 + 160] != 0x40404040 || pixels[128 * 256 + 64] != 0x80801919)
+        return false;
+    widget[0x94] = 0;
+    if (view.Read(widget))
+        return false;
+    widget[0x94] = 255;
+    Put(ptr + 0x158, 0.f);
+    if (view.Read(widget))
+        return false;
+    Put(ptr + 0x158, 1.f);
+    Put(ptr + 0x50, 0.95f);
+    return !view.Read(widget);
+}
+
 bool CheckSettlements(Progress& progress)
 {
     BYTE icon[256]{}, handler[64]{}, owners[80]{}, info[64]{};
@@ -196,6 +249,8 @@ int main(int argc, char** argv)
         return 4;
     if (!CheckMarkerOwners() || !CheckClock())
         return 5;
-    std::puts("Checked settlement discovery, completion, save records, marker ownership and map timing.");
+    if (!CheckRadar())
+        return 7;
+    std::puts("Checked settlement discovery, completion, save records, marker ownership, radar and map timing.");
     return 0;
 }

@@ -21,6 +21,7 @@ CursorZoom=1
 ShrinkIcons=1
 ShowSAMs=0
 FactionItems=1
+RadarDots=0
 FrameRateFix=1
 CloserZoom=1
 FogOfWar=1
@@ -33,6 +34,7 @@ FogOfWar=1
 - `FrameRateFix` uses elapsed time for panning and held controls. Wheel ticks and mouse drag distances use a fixed 60 FPS reference. Turn off to restore original timing.
 - `ShowSAMs=1` adds purple dots for SAM sites. Off by default.
 - `FactionItems` marks uncollected black boxes, drug drops and skulls in green. Choose 0 for Never, 1 to reveal each item when you discover the nearest settlement or 2 for Always. Faction items ignore settlement completion and Fog of War.
+- `RadarDots=1` adds nearby dots to the gameplay radar. Uses the same Fog of War, faction and SAM settings. Requires JC2 Asset Composition 0.7.7 or later. Off by default.
 - `ShrinkIcons` only applies past the original zoom limit. At full zoom, markers target 70% of their on-screen size at that limit. Choose 0 for None, 1 for Player or 2 for Everything, including dots and waypoints.
 - `CloserZoom` lets you zoom in three times as far as the original map. Fog of War always enables Closer Zoom.
 - `FogOfWar` reveals remaining targets above 50% location completion. Dots reach full brightness at 85%. Zoom in to fade the location icon and see the targets at their map positions.
@@ -50,6 +52,7 @@ Pale resource dots brighten faster than red destructible dots. The map shows up 
 - Zoom in on nearby resources and destructibles. Check the pale resource dots brighten faster than the red dots.
 - Check a green dot appears when you discover its nearest settlement and remains at 100% completion. Collect the item and reopen the PDA. Check the dot disappears. Repeat for a skull, a drug drop and a black box.
 - Set `FactionItems=0` to hide green dots. Set `FactionItems=2` to check green dots near undiscovered settlements.
+- Enable Radar Dots. Compare a nearby target with the PDA. Rotate the camera and drive past the target. Check that dots stay aligned, disappear at the rim and hide when you pause. Check again after a resolution change. Collect the item and check the dot clears within a second.
 - Zoom in on a settlement above 85% completion. Check the settlement icon fades out and dots appear. Collect a resource or destroy a marked target. Reopen the PDA and check that dot is gone.
 - Compare wheel ticks and hold edge pan for one second at 60 FPS and high FPS. Check an industrial site near a race. Only the site should fade.
 - Compare a settlement below 50% with one at 100%. Both settlement icons should remain visible at maximum zoom.
