@@ -82,13 +82,15 @@ struct Markers
         if (*logPath && now >= nextLog)
         {
             char message[256];
-            const size_t cyan = std::count_if(visible.points.begin(), visible.points.end(),
-                [](const auto& point) { return point.resource; });
-            const size_t purple = std::count_if(visible.points.begin(), visible.points.end(),
-                [](const auto& point) { return point.sam; });
+            const auto count = [&](maptools::Dot kind) {
+                return std::count_if(visible.points.begin(), visible.points.end(),
+                    [kind](const auto& point) { return point.kind == kind; });
+            };
             sprintf_s(message, "Map camera (%.1f, %.1f, %.1f). Icon scales %.2f, %.2f. "
-                "Showing %zu cyan, %zu red and %zu purple of %zu remaining points. Live objects excluded %u completed targets.",
-                x, y, z, small, large, cyan, visible.points.size() - cyan - purple, purple, points.size(), liveCompleted);
+                "Showing %td pickups, %td destructibles, %td SAMs and %td faction items of %zu remaining points. "
+                "Live objects excluded %u completed targets.",
+                x, y, z, small, large, count(maptools::Dot::Resource), count(maptools::Dot::Destructible),
+                count(maptools::Dot::SAM), count(maptools::Dot::Faction), points.size(), liveCompleted);
             Log(message);
             if (previous.distanceSquared > visible.tolerance * visible.tolerance)
             {
@@ -161,7 +163,7 @@ int __cdecl GetMapPoint(void* state)
     push(state, point.x);
     push(state, point.y);
     push(state, std::clamp(point.opacity, 0.0f, 1.0f));
-    push(state, point.sam ? 2.0f : point.resource ? 1.0f : 0.0f);
+    push(state, static_cast<float>(point.kind));
     return 4;
 }
 
@@ -187,9 +189,9 @@ void __cdecl RegisterMethods(void* state, const char* name, Method cursor)
     const jc2::HandlerScope handler("PanauMapTools::RegisterMethods");
     const auto add = reinterpret_cast<Register>(image + kRegisterMethod);
     add(state, name, cursor);
-    add(state, "GetMapPoint", GetMapPoint);
+    add(state, "GetMapPointV2", GetMapPoint);
     add(state, "GetMapDelta", GetMapDelta);
-    Log("Registered Game:GetMapPoint and Game:GetMapDelta.");
+    Log("Registered Game:GetMapPointV2 and Game:GetMapDelta.");
 }
 
 bool SupportedGame()

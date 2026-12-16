@@ -58,11 +58,15 @@ bool CheckLiveObjects()
     Put(instance + 0x24, Key{42});
     Put(table + 0xac, 0x211d00u);
     const std::vector<Entry> rows{{42, 1, 'B', 0, 0}, {43, 1, 'R', 0, 0}};
-    if (Filter(rows, progress).size() != 2 || !LiveCompletion(0, progress.liveHead, 42, true))
+    const std::vector<Entry> faction{{42, 1, 'F', 0, 0}};
+    if (Filter(rows, progress).size() != 2 || !Filter(faction, progress).empty() || progress.liveCompleted != 1)
         return false;
     object[0x30] = 0x20;
+    progress.liveCompleted = 0;
+    if (Filter(faction, progress).size() != 1)
+        return false;
     const auto points = Filter(rows, progress);
-    if (points.size() != 1 || !points[0].resource || progress.liveCompleted != 1)
+    if (points.size() != 1 || points[0].kind != Dot::Resource || progress.liveCompleted != 1)
         return false;
     Put(table + 0xac, 0x415400u);
     Put(instance + 0xe4, reinterpret_cast<Address>(state));
@@ -73,15 +77,35 @@ bool CheckLiveObjects()
     return !LiveCompletion(0, progress.liveHead, 42, false);
 }
 
+bool CheckFactionItems()
+{
+    Progress progress;
+    const std::vector<Entry> rows{{42, 1, 'F', 4, 5, 8, 9}};
+    if (!Filter(rows, progress).empty() || Filter(rows, progress, false, FactionItems::Always).size() != 1)
+        return false;
+    progress.reveal[1] = Reveal(4, 4, true);
+    progress.bits.insert(42);
+    const auto points = Filter(rows, progress);
+    if (points.size() != 1 || points[0].kind != Dot::Faction || points[0].opacity != 1 ||
+        !Filter(rows, progress, false, FactionItems::Never).empty())
+        return false;
+    maptools::VisibleMarkers visible;
+    visible.Select(points, 4, 5, -2000, 1);
+    progress.bits.clear();
+    progress.unset.insert(42);
+    return visible.points.size() == 1 && visible.Opacity(8, 9) == 0 &&
+        Filter(rows, progress, false, FactionItems::Always).empty();
+}
+
 bool CheckMarkerOwners()
 {
-    maptools::Point point{16384, 16384, true, 0.75f, 16234, 16484};
+    maptools::Point point{16384, 16384, Dot::Resource, 0.75f, 16234, 16484};
     point.Center();
     if (point.x != 0 || point.y != 0 || point.centerX != -150 || point.centerY != -100)
         return false;
 
     maptools::VisibleMarkers visible;
-    visible.Select({point, {0, 0, false, 0, 0, 0}, {4000, 0, true, 1, 300, 0}}, 0, 0, -3400, 1);
+    visible.Select({point, {0, 0, Dot::Destructible, 0, 0, 0}, {4000, 0, Dot::Resource, 1, 300, 0}}, 0, 0, -3400, 1);
     if (visible.points.size() != 1 || visible.Opacity(0, 0) || visible.Opacity(300, 0) ||
         visible.Opacity(-150, -67) || visible.nearest.distanceSquared != 33 * 33)
         return false;
@@ -89,7 +113,7 @@ bool CheckMarkerOwners()
         return false;
 
     std::vector<maptools::Point> candidates(128, point);
-    candidates.push_back({1000, 0, false, 1, 700, 0});
+    candidates.push_back({1000, 0, Dot::Destructible, 1, 700, 0});
     visible.Select(candidates, 0, 0, -3400, 1);
     if (visible.points.size() != 128 || visible.Opacity(700, 0) || visible.Opacity(-150, -100) != 0.75f)
         return false;
@@ -137,16 +161,23 @@ int main(int argc, char** argv)
     if (argc != 2 || !LoadCatalog("missing.csv").empty())
         return 1;
     const auto catalog = LoadCatalog(argv[1]);
-    if (catalog.size() != 5364)
+    if (catalog.size() != 5664)
         return 1;
-    unsigned pickups = 0;
+    unsigned pickups = 0, factionItems = 0, nearest = 0;
     for (const auto& row : catalog)
     {
         if ((row.kind == 'R') != (static_cast<DWORD>(row.key) == 0x938A3A26u))
             return 6;
         pickups += row.kind == 'R';
+        if ((row.kind == 'F') != (static_cast<DWORD>(row.key) == 0xFF07CBB3u))
+            return 6;
+        factionItems += row.kind == 'F';
+        if ((row.key == 0x31350505FF07CBB3ULL && row.settlement == 393) ||
+            (row.key == 0x34104667FF07CBB3ULL && row.settlement == 26) ||
+            (row.key == 0x46942797FF07CBB3ULL && row.settlement == 142))
+            ++nearest;
     }
-    if (pickups != 2181)
+    if (pickups != 2181 || factionItems != 300 || nearest != 3 || !CheckFactionItems())
         return 6;
     if (Reveal(0, 4, true) != 0 || Reveal(2, 4, true) != 0 || Reveal(3, 4, true) < 0.7f ||
         Reveal(4, 4, true) != 0 || Reveal(9, 10, true) != 1 || Reveal(0, 4, false) != 1 || Reveal(4, 4, false) != 0)
@@ -156,11 +187,11 @@ int main(int argc, char** argv)
         return 3;
     const std::vector<Entry> sams{{43, 1, 'T', 0, 0}, {51, 1, 'T', 1, 2}};
     const auto enabled = Filter(sams, progress, true);
-    if (!Filter(sams, progress).empty() || enabled.size() != 1 || !enabled[0].sam || enabled[0].x != 1)
+    if (!Filter(sams, progress).empty() || enabled.size() != 1 || enabled[0].kind != Dot::SAM || enabled[0].x != 1)
         return 6;
     const auto filtered = Filter({{42, 1, 'R', 0, 0}, {43, 1, 'T', 0, 0}, {44, 1, 'B', 0, 0},
         {45, 1, 'I', 0, 0}, {99, 1, 'R', 11, 12, 80, 160}, {222, 3, 'R', 30, 80}, {777, 99, 'T', 19, 20}}, progress, true);
-    if (filtered.size() != 2 || !filtered[0].resource || filtered[0].x != 11 || filtered[1].resource ||
+    if (filtered.size() != 2 || filtered[0].kind != Dot::Resource || filtered[0].x != 11 || filtered[1].kind != Dot::SAM ||
         filtered[0].centerX != 80 || filtered[0].centerY != 160)
         return 4;
     if (!CheckMarkerOwners() || !CheckClock())

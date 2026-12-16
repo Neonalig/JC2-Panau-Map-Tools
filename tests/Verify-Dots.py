@@ -95,14 +95,14 @@ initial[12] = {b"clone": clone}
 color = {b"new": lambda self, *rgb: [rgb]}
 execute(setup, initial, {b"Color": color}, setup_keys)
 pool = objects[dots.POOL]
-assert len(pool) == 384 and not any(dot[b"active"] for dot in pool.values())
+assert len(pool) == 512 and not any(dot[b"active"] for dot in pool.values())
 
 
 def point(game, index, *args):
     if index == 0:
         assert args == (120, -130, tools["CLOSE_Z"], None, None)
         return [game["count"]]
-    return (index, -index, 0.5, (index + game["count"]) % 3)
+    return (index, -index, 0.5, (index + game["count"]) % 4)
 
 
 for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 20), (0, 0, 0)]:
@@ -112,11 +112,15 @@ for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 20), (0,
     for slot, dot in pool.items():
         resource, offset = divmod(slot - 1, dots.POOL_SIZE)
         index = offset + 1
-        expected = index <= count and menu in (0, 11) and alpha < 99 and resource == (index + count) % 3
+        expected = index <= count and menu in (0, 11) and alpha < 99 and resource == (index + count) % 4
         assert dot[b"active"] == expected
         if expected:
-            assert dot[b"material"].get(b"diffuse") == ((255, 0, 0), None, (192, 48, 255))[resource]
-            assert dot[b"opacity"] == (99 - alpha) * 0.5
+            assert dot[b"material"].get(b"diffuse") == ((255, 0, 0), None, (192, 48, 255), (16, 255, 64))[resource]
+            opacity = (99 - alpha) * 0.5
+            if resource == 1:
+                assert opacity < dot[b"opacity"] <= 99
+                opacity *= 1 + 0.4 * (1 - opacity / 99)
+            assert isclose(dot[b"opacity"], opacity)
             assert dot[b"position"]["xyz"] == (index, -index, -54)
             assert dot[b"material"][b"pda_icons_dif"] == {b"positionU": 0, b"positionV": 6}
 execute(update, r, {}, update_keys)
@@ -156,7 +160,7 @@ scaled, constants = fragment(lambda code, keys: dots.update(code, keys, tools["s
 r = [None] * 54
 r[2], r[6], r[14], r[15], r[18], r[21] = objects, 0, 120, -130, tools["CLOSE_Z"], 0
 execute(scaled, r, {dots.METHOD: point, "count": 3}, constants)
-for slot, size in ((129, 1.35), (258, 1.7), (3, 1.7)):
+for slot, size in ((1, 1.7), (130, 1.35), (259, 1.7)):
     x, y, depth = pool[slot][b"scale"]["xyz"]
     assert x == y and isclose(x, size * floor) and depth == 1
 

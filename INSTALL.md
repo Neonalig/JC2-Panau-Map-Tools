@@ -15,10 +15,12 @@ Edit `JC2PanauMapTools.ini` beside `JustCause2.exe` with the game closed. Use 1 
 ```ini
 [Map]
 EdgePan=1
+DragOverIcons=1
 InvertWheel=1
 CursorZoom=1
 ShrinkIcons=1
 ShowSAMs=0
+FactionItems=1
 FrameRateFix=1
 CloserZoom=1
 FogOfWar=1
@@ -30,12 +32,13 @@ FogOfWar=1
 - `CursorZoom` keeps the map point under the mouse while scrolling until the map reaches an edge. Set to 0 for the original center zoom. Gamepad and right-button drag zoom stay centered.
 - `FrameRateFix` uses elapsed time for panning and held controls. Wheel ticks and mouse drag distances use a fixed 60 FPS reference. Turn off to restore original timing.
 - `ShowSAMs=1` adds purple dots for SAM sites. Off by default.
+- `FactionItems` marks uncollected black boxes, drug drops and skulls in green. Choose 0 for Never, 1 to reveal each item when you discover the nearest settlement or 2 for Always. Faction items ignore settlement completion and Fog of War.
 - `ShrinkIcons` only applies past the original zoom limit. At full zoom, markers target 70% of their on-screen size at that limit. Choose 0 for None, 1 for Player or 2 for Everything, including dots and waypoints.
 - `CloserZoom` lets you zoom in three times as far as the original map. Fog of War always enables Closer Zoom.
 - `FogOfWar` reveals remaining targets above 50% location completion. Dots reach full brightness at 85%. Zoom in to fade the location icon and see the targets at their map positions.
 - With `FogOfWar=0`, discovered settlements show remaining targets even at 0% completion. With `CloserZoom=0`, zoom through the last 20% of the original range to reveal dots.
 
-Cyan dots mark collectibles. Red dots mark destructibles. The map shows up to 128 nearby dots at once. Only locations with visible targets fade, including industrial sites, bases and towns. Missions and races keep their icons. Completed and undiscovered settlements have no dots. Preview builds always log. Release builds log only with `Logging=1`. Keep `JC2PanauMapTools.log` and `JC2AssetComposition.log` for troubleshooting.
+Pale resource dots brighten faster than red destructible dots. The map shows up to 128 nearby dots at once. Only locations with visible settlement targets fade. Missions and races keep their icons. Preview builds always log. Release builds log only with `Logging=1`. Keep `JC2PanauMapTools.log` and `JC2AssetComposition.log` for troubleshooting.
 
 ## Gameplay Checks
 
@@ -44,7 +47,9 @@ Cyan dots mark collectibles. Red dots mark destructibles. The map shows up to 12
 - Point at an off-center road junction. Scroll in and out, then drag from the junction. Check the junction stays under the cursor until you reach a map boundary.
 - Enable Show SAMs. Check a purple dot disappears after destroying a SAM and reopening the PDA.
 - Zoom past the original limit. Check the arrow shrinks, stays visible and returns to normal when zooming out. Repeat with `ShrinkIcons=0` for stock sizes and `ShrinkIcons=2` for icons, waypoints and dots.
-- Pan between collectibles and destructibles. Check dots stay cyan for collectibles and red for destructibles.
+- Zoom in on nearby resources and destructibles. Check the pale resource dots brighten faster than the red dots.
+- Check a green dot appears when you discover its nearest settlement and remains at 100% completion. Collect the item and reopen the PDA. Check the dot disappears. Repeat for a skull, a drug drop and a black box.
+- Set `FactionItems=0` to hide green dots. Set `FactionItems=2` to check green dots near undiscovered settlements.
 - Zoom in on a settlement above 85% completion. Check the settlement icon fades out and dots appear. Collect a resource or destroy a marked target. Reopen the PDA and check that dot is gone.
 - Compare wheel ticks and hold edge pan for one second at 60 FPS and high FPS. Check an industrial site near a race. Only the site should fade.
 - Compare a settlement below 50% with one at 100%. Both settlement icons should remain visible at maximum zoom.

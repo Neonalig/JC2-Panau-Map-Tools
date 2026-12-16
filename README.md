@@ -2,7 +2,7 @@
 
 ![Panau Map Tools](artwork/cover.png)
 
-Pan at the screen edges and drag empty space on the PDA and beacon drop maps. Scroll to zoom toward the cursor and find remaining settlement resources and destruction targets. Choose cursor or center zoom, the zoom limit, frame rate fix and Fog of War in Vortex or the INI.
+Pan at the screen edges and drag empty space on the PDA and beacon drop maps. Scroll to zoom toward the cursor and find remaining settlement resources, destruction targets and faction items. Choose cursor or center zoom, the zoom limit, frame rate fix, Fog of War and faction item visibility in Vortex or the INI.
 
 [Install and test](INSTALL.md)
 

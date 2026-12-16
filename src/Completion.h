@@ -5,13 +5,14 @@
 
 namespace maptools
 {
+enum class Dot { Destructible, Resource, SAM, Faction };
+
 struct Point
 {
     float x, y;
-    bool resource;
+    Dot kind;
     float opacity;
     float centerX, centerY;
-    bool sam{};
 
     void Center();
 };
