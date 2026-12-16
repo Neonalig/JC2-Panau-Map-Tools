@@ -45,7 +45,7 @@ def execute(code, registers, game, keys):
         elif op == "GETTABLE":
             r[a] = r[b].get(operand(c))
         elif op == "SETTABLE":
-            r[a][r[b]] = r[c]
+            r[a][operand(b)] = operand(c)
         elif op == "SELF":
             r[a + 1] = r[b]
             r[a] = r[b][operand(c)]
@@ -163,6 +163,7 @@ for slot, size in ((129, 1.35), (258, 1.7), (3, 1.7)):
 
 keys = Constants(type("Proto", (), {"constants": []}))
 branch = [abc("MOVE", 0)] * 2029 + [abc("EQ", 0, 25, 26), dots.jump(1), abc("LOADBOOL", 24, 1)]
+branch[2021] = keys.load(22, 0)
 fixed = tools["fixed_icons"](branch, keys, tools["scale_icon"](keys, 27))[2029:]
 for zoomed, kind, size in ((True, 1, None), (False, 13, 2.2), (False, 1, 4)):
     icon = {b"scale": vector()}
@@ -255,7 +256,48 @@ run("edge_pan", r, {b"g_pc_gamepad": False, b"g_grab_map": False, b"g_grab_zoom_
 assert r[14:16] == [0, 0]
 
 
+def verify_clicks(keys, code):
+    state = {b"last_button_down": {1: False}}
+    selected = []
+    icon = {b"mouse_delegate": lambda target, event: selected.append(event) or ()}
+
+    def frame(down, x=0, hit=icon):
+        r = [None] * 28
+        r[0], r[7] = state, hit
+        execute(code, r, {b"GetMouseButton": lambda game, button: [down],
+                          b"GetCursorPos": lambda game, fov, near: [x, 0],
+                          b"g_pc_gamepad": False, b"UI_CLICK_LEFT_DOWN": 4}, keys)
+
+    frame(True)
+    frame(True, 0.001)
+    assert not selected
+    frame(False, 0.001)
+    assert selected == [4]
+    frame(True)
+    frame(True, 0.03)
+    frame(False)
+    frame(True)
+    frame(False, 0.03)
+    frame(True, hit=None)
+    frame(True)
+    frame(False)
+    frame(True)
+    frame(True, hit=None)
+    frame(False)
+    assert selected == [4]
+
+
+keys = Constants(type("Proto", (), {"constants": []}))
+verify_clicks(keys.additions, tools["icon_click"](keys))
+
+
 def verify_stock_zoom(asset):
+    def mouse(script):
+        proto, additions, code, _ = tools["icon_mouse"](script)[0]
+        verify_clicks(proto.constants + additions, code[122:122 + len(code) - len(proto.code)])
+        return []
+
+    patch_script(asset, tools["STOCK_ICON_MOUSE"], mouse)
     def inspect(script):
         update = script.children[4]
         stock = update.code
@@ -264,15 +306,23 @@ def verify_stock_zoom(asset):
                 keys = Constants(update)
                 code = tools["settlement_fade"](stock.copy(), keys, closer, mode)
                 constants = keys.original + keys.additions
-                icons = code[1999:code.index(stock[2009], 1999)]
-                arrow = code[code.index(stock[2418], 2418):code.index(stock[2435], 2435)]
+                update_icons = code[1999:code.index(stock[2435], 2435)]
                 mesh = vector()
+                icons = {i: {b"scale": vector()} for i in range(1, 5)}
                 for z in (-39800, -8000, -6001, -6000, -5999, -5520.7, -4000, -3206.3, -2000, -6000):
                     r = [None] * 54
-                    r[2] = {b"map_cam": {b"position": {b"z": z}}, b"rico": {b"scale": mesh}}
+                    r[1] = {b"no_icons": 4, b"icon_zoomscale": {1: True, 2: True, 3: True, 4: False},
+                            b"icon_type": {1: 7, 2: 2, 3: 4, 4: 13}, b"icon_legend_id": {1: 5, 3: 4},
+                            b"agency_mission_backdrop_index": {1: 2}, b"scale": 1, b"icon_blenk_cnt": 0}
+                    backdrop = vector()
+                    r[2] = {b"map_cam": {b"position": {b"z": z}}, b"rico": {b"scale": mesh},
+                            b"icon": icons, b"agency_mission_backdrop": {1: {b"scale": backdrop}},
+                            b"clouds": {}, b"icon_parenten": {}, b"region_parent": {},
+                            b"aoi_parent": {}, b"aoi_lines_parent": {}}
+                    r[3], r[8] = 0.016, 99
                     r[6] = 0
-                    execute(icons, r, {}, constants)
-                    execute(arrow, r, {}, constants)
+                    execute(update_icons, r, {b"type": 13, b"g_current_menu": 0, b"math": {b"sin": lambda angle: [0]},
+                            b"move_to_target": lambda current, target, speed: [target]}, constants)
                     factor = (z / start) * (1 - 0.3 * (z - start) / (near - start))
                     player = closer and mode != 0 and z > start
                     expected = 9.9 * factor if player else 4.5 - 0.0009 * z
@@ -280,6 +330,11 @@ def verify_stock_zoom(asset):
                     expected = 5.44 * factor if player and mode == 2 else 4 - 0.00024 * z
                     assert isclose(r[19], expected, rel_tol=1e-6)
                     assert isclose(r[20], expected * 1.5, rel_tol=1e-6)
+                    for i, multiplier in enumerate((0.65, 1.5, 1 / 1.3), 1):
+                        assert isclose(icons[i][b"scale"][b"x"], expected * multiplier, rel_tol=1e-6)
+                    assert isclose(backdrop[b"x"], expected * 1.5 * 1.05, rel_tol=1e-6)
+                    if closer and mode == 2:
+                        assert isclose(icons[4][b"scale"][b"x"], 2.2 * (factor if player else 1), rel_tol=1e-6)
         return []
 
     return patch_script(asset, tools["STOCK_MAP"], inspect)

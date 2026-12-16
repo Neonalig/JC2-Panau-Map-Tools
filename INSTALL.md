@@ -26,6 +26,7 @@ FogOfWar=1
 
 - `EdgePan` pans near the screen edges.
 - `InvertWheel` reverses mouse wheel zoom.
+- `DragOverIcons` lets you start a drag on an icon. Click and release to open the icon. Set to 0 to open on press.
 - `CursorZoom` keeps the map point under the mouse while scrolling until the map reaches an edge. Set to 0 for the original center zoom. Gamepad and right-button drag zoom stay centered.
 - `FrameRateFix` uses elapsed time for panning and held controls. Wheel ticks and mouse drag distances use a fixed 60 FPS reference. Turn off to restore original timing.
 - `ShowSAMs=1` adds purple dots for SAM sites. Off by default.
@@ -39,6 +40,7 @@ Cyan dots mark collectibles. Red dots mark destructibles. The map shows up to 12
 ## Gameplay Checks
 
 - Check coastlines and faction borders stay aligned while panning and zooming. Drag empty space and check that waypoints remain selectable.
+- Drag from a settlement and a mission on the PDA. Release over the same icon after dragging back. Neither should open. Check a plain click still opens each icon. Repeat on the extraction map.
 - Point at an off-center road junction. Scroll in and out, then drag from the junction. Check the junction stays under the cursor until you reach a map boundary.
 - Enable Show SAMs. Check a purple dot disappears after destroying a SAM and reopening the PDA.
 - Zoom past the original limit. Check the arrow shrinks, stays visible and returns to normal when zooming out. Repeat with `ShrinkIcons=0` for stock sizes and `ShrinkIcons=2` for icons, waypoints and dots.

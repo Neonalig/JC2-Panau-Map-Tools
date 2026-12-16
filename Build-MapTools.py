@@ -7,12 +7,13 @@ from pda_bundle import abc, abx, insert, jump, patch_bundle, patch_script, read_
 
 
 STOCK_MOUSE = "d0e68f2189b98bcd74f1c54452020e9d3a3eb9a5d5ae6fd576fc12a4e6db4958"
+STOCK_ICON_MOUSE = "a931412e383d157036b2a180f81c90ac8efc7de76d70d3a06da01030a42988af"
 STOCK_MAP = "e0df4e33a78c4d22070f1b7b70983640a5dd13d2e8f835315de635c8b93d4e03"
 CLOSE_Z = -2000.0
 STOCK_CLOSE_Z = -6000.0
 MIN_SCREEN_SCALE = 0.70
 DEFAULTS = {"EdgePan": True, "InvertWheel": True, "CloserZoom": True, "FogOfWar": True,
-            "FrameRateFix": True, "CursorZoom": True}
+            "FrameRateFix": True, "CursorZoom": True, "DragOverIcons": True}
 SHRINK_MODES = (1, 0, 2)
 
 
@@ -42,6 +43,57 @@ def mouse_controls(root):
     # Extraction uses the same map coordinates and empty-space drag as the PDA.
     extra = [abc("EQ", 1, 18, 250 + proto.constants.index(11.0)), jump(2)]
     return [(proto, [], insert(proto.code, 314, extra), 32)]
+
+
+def icon_mouse(root):
+    # The cursor script already pans underneath icons. Defer the separate
+    # icon delegate until release, tracking movement even off the hit box.
+    proto = root.children[9]
+    keys = Constants(proto)
+    code = proto.code.copy()
+    if code[129] != keys.load(18, 1) or code[179] != keys.global_(24, b"UI_CLICK_LEFT_DOWN"):
+        raise ValueError("Stock icon mouse dispatch changed")
+    code[129] = keys.load(18, 2)
+    code = insert(code, 122, icon_click(keys), enter=True)
+    return [(proto, keys.additions, code, 28)]
+
+
+def icon_click(keys):
+    def k(value):
+        return 250 + keys.index(value)
+
+    # R7 is the current hit. Keep the press on the mouse script across frames.
+    nil, one = k(None), k(1)
+    pending, x, y = k(b"pressed_icon"), k(b"press_x"), k(b"press_y")
+    click = [
+        abc("SETTABLE", 0, pending, nil),
+        abc("SELF", 21, 7, k(b"mouse_delegate")),
+        keys.global_(23, b"UI_CLICK_LEFT_DOWN"), abc("CALL", 21, 3, 1),
+    ]
+    press = [
+        abc("SETTABLE", 0, pending, 7), abc("SETTABLE", 0, x, 19),
+        abc("SETTABLE", 0, y, 20), jump(0),
+    ]
+    code = [
+        keys.global_(16, b"Game"), abc("SELF", 16, 16, k(b"GetMouseButton")),
+        keys.load(18, 0), abc("CALL", 16, 3, 2),
+        abc("GETTABLE", 17, 0, k(b"last_button_down")), abc("GETTABLE", 18, 17, one),
+        abc("SETTABLE", 17, one, 16),
+        abc("GETTABLE", 17, 0, pending), abc("SETTABLE", 0, pending, nil),
+        abc("EQ", 1, 7, nil), jump(0),
+        keys.global_(19, b"g_pc_gamepad"), abc("LOADBOOL", 20, 1),
+        abc("EQ", 1, 19, 20), jump(0),
+        keys.global_(19, b"Game"), abc("SELF", 19, 19, k(b"GetCursorPos")),
+        keys.load(21, 90), keys.load(22, 1), abc("CALL", 19, 4, 3),
+        abc("LOADBOOL", 21, 1), abc("EQ", 1, 18, 21), jump(len(press) + 2),
+        abc("EQ", 0, 16, 21), jump(0), *press,
+        abc("EQ", 0, 17, 7), jump(0),
+        abc("GETTABLE", 22, 0, x), abc("SUB", 22, 22, 19), abc("MUL", 22, 22, 22),
+        abc("GETTABLE", 23, 0, y), abc("SUB", 23, 23, 20), abc("MUL", 23, 23, 23),
+        abc("ADD", 22, 22, 23), abc("LT", 1, k(0.008 ** 2), 22), jump(0),
+        abc("SETTABLE", 0, pending, 7), abc("EQ", 1, 16, 21), jump(0), *click,
+    ]
+    return [jump(len(code) - pc - 1) if word == jump(0) else word for pc, word in enumerate(code)]
 
 
 def edge_pan(keys, cursor_zoom):
@@ -178,7 +230,10 @@ def arrow_trace(keys):
 
 
 def fixed_icons(code, keys, scale):
-    # Some icons skip the zoom loop. Reapply their initial size before scaling.
+    # Stock skips slot zero via icon_zoomscale[0] == nil. Only 1..no_icons have meshes.
+    if code[2021] != keys.load(22, 0):
+        raise ValueError("Stock icon loop start changed")
+    code[2021] = keys.load(22, 1)
     if code[2029] != abc("EQ", 0, 25, 26) or code[2030] & 63 != abc("JMP", 0):
         raise ValueError("Stock fixed icon branch changed")
     fixed = [
@@ -332,6 +387,8 @@ def map_controls(root, settings):
 def build(game, source, settings):
     def edit(data):
         data = patch_script(data, STOCK_MOUSE, mouse_controls)
+        if settings["DragOverIcons"]:
+            data = patch_script(data, STOCK_ICON_MOUSE, icon_mouse)
         return patch_script(data, STOCK_MAP, lambda root: map_controls(root, settings))
 
     return patch_bundle(source.read_bytes() if source else read_pda(game), edit)
