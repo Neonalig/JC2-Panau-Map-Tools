@@ -217,7 +217,7 @@ bool ReadSettlements(Address icons, Address handler, bool strongholds, bool fog,
     return true;
 }
 
-bool Snapshot(Address base, bool fog, Progress& progress)
+bool Snapshot(Address base, bool fog, bool showSAMs, Progress& progress)
 {
     // The PDA may still be open while a save is unloaded.
     __try
@@ -231,7 +231,7 @@ bool Snapshot(Address base, bool fog, Progress& progress)
             ReadSettlements(map + 0x38, handler, false, fog, progress) &&
             ReadSettlements(map + 0x28, handler, true, fog, progress) &&
             ReadTree(save + 0x228, false, progress.resources) &&
-            ReadTree(save + 0x698 + 0x24, true, progress.triggers) &&
+            (!showSAMs || ReadTree(save + 0x698 + 0x24, true, progress.triggers)) &&
             ReadBits(save + 0x30, progress);
     }
     __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
@@ -240,7 +240,7 @@ bool Snapshot(Address base, bool fog, Progress& progress)
     }
 }
 
-std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress& progress)
+std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress& progress, bool showSAMs = false)
 {
     std::vector<maptools::Point> points;
     for (const auto& row : catalog)
@@ -254,7 +254,11 @@ std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress&
         case 'R': completed = &progress.resources; break;
         case 'B': completed = &progress.bits; break;
         case 'I': completed = &progress.unset; break;
-        case 'T': completed = &progress.triggers; break;
+        case 'T':
+            if (!showSAMs)
+                continue;
+            completed = &progress.triggers;
+            break;
         default: continue;
         }
         if (completed->count(row.key))
@@ -264,7 +268,7 @@ std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress&
             ++progress.liveCompleted;
             continue;
         }
-        points.push_back({row.x, row.y, row.kind == 'R', found->second, row.centerX, row.centerY});
+        points.push_back({row.x, row.y, row.kind == 'R', found->second, row.centerX, row.centerY, row.kind == 'T'});
     }
     return points;
 }
@@ -283,10 +287,11 @@ std::vector<maptools::Point> maptools::Remaining(unsigned& liveCompleted) noexce
         static const auto catalog = LoadCatalog(game / L"JC2PanauMapTools" / L"settlements.csv");
         const auto ini = game / L"JC2PanauMapTools.ini";
         const bool fog = GetPrivateProfileIntW(L"Map", L"FogOfWar", 1, ini.c_str()) != 0;
+        const bool showSAMs = GetPrivateProfileIntW(L"Map", L"ShowSAMs", 0, ini.c_str()) != 0;
         Progress progress;
-        if (catalog.empty() || !Snapshot(reinterpret_cast<Address>(GetModuleHandleW(nullptr)), fog, progress))
+        if (catalog.empty() || !Snapshot(reinterpret_cast<Address>(GetModuleHandleW(nullptr)), fog, showSAMs, progress))
             return {};
-        auto points = Filter(catalog, progress);
+        auto points = Filter(catalog, progress, showSAMs);
         liveCompleted = progress.liveCompleted;
         return points;
     }

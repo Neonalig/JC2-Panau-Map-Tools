@@ -59,7 +59,7 @@ struct Markers
     ULONGLONG nextQuery{};
     ULONGLONG nextLog{};
 
-    void Update(float x, float y, float z)
+    void Update(float x, float y, float z, float small, float large)
     {
         const auto previous = visible.nearest;
         visible.points.clear();
@@ -81,12 +81,14 @@ struct Markers
         visible.Select(points, x, y, z, aspect);
         if (*logPath && now >= nextLog)
         {
-            char message[192];
+            char message[256];
             const size_t cyan = std::count_if(visible.points.begin(), visible.points.end(),
                 [](const auto& point) { return point.resource; });
-            sprintf_s(message, "Map camera (%.1f, %.1f, %.1f). Showing %zu cyan and %zu red of %zu remaining points. "
-                "Live objects excluded %u completed targets.", x, y, z, cyan, visible.points.size() - cyan,
-                points.size(), liveCompleted);
+            const size_t purple = std::count_if(visible.points.begin(), visible.points.end(),
+                [](const auto& point) { return point.sam; });
+            sprintf_s(message, "Map camera (%.1f, %.1f, %.1f). Icon scales %.2f, %.2f. "
+                "Showing %zu cyan, %zu red and %zu purple of %zu remaining points. Live objects excluded %u completed targets.",
+                x, y, z, small, large, cyan, visible.points.size() - cyan - purple, purple, points.size(), liveCompleted);
             Log(message);
             if (previous.distanceSquared > visible.tolerance * visible.tolerance)
             {
@@ -119,7 +121,7 @@ int __cdecl GetMapPoint(void* state)
             {
                 try
                 {
-                    markers.Update(x, y, z);
+                    markers.Update(x, y, z, read(state, 6, 0), read(state, 7, 0));
                 }
                 catch (...)
                 {
@@ -145,7 +147,7 @@ int __cdecl GetMapPoint(void* state)
     push(state, point.x);
     push(state, point.y);
     push(state, std::clamp(point.opacity, 0.0f, 1.0f));
-    push(state, point.resource ? 1.0f : 0.0f);
+    push(state, point.sam ? 2.0f : point.resource ? 1.0f : 0.0f);
     return 4;
 }
 

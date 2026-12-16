@@ -89,14 +89,14 @@ initial[12] = {b"clone": clone}
 color = {b"new": lambda self, *rgb: [rgb]}
 execute(setup, initial, {b"Color": color}, setup_keys)
 pool = objects[dots.POOL]
-assert len(pool) == 256 and not any(dot[b"active"] for dot in pool.values())
+assert len(pool) == 384 and not any(dot[b"active"] for dot in pool.values())
 
 
 def point(game, index, *args):
     if index == 0:
-        assert args == (120, -130, tools["CLOSE_Z"])
+        assert args == (120, -130, tools["CLOSE_Z"], None, None)
         return [game["count"]]
-    return (index, -index, 0.5, (index + game["count"]) % 2)
+    return (index, -index, 0.5, (index + game["count"]) % 3)
 
 
 for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 20), (0, 0, 0)]:
@@ -106,10 +106,10 @@ for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 20), (0,
     for slot, dot in pool.items():
         resource, offset = divmod(slot - 1, dots.POOL_SIZE)
         index = offset + 1
-        expected = index <= count and menu in (0, 11) and alpha < 99 and resource == (index + count) % 2
+        expected = index <= count and menu in (0, 11) and alpha < 99 and resource == (index + count) % 3
         assert dot[b"active"] == expected
         if expected:
-            assert dot[b"material"].get(b"diffuse") == (None if resource else (255, 0, 0))
+            assert dot[b"material"].get(b"diffuse") == ((255, 0, 0), None, (192, 48, 255))[resource]
             assert dot[b"opacity"] == (99 - alpha) * 0.5
             assert dot[b"position"]["xyz"] == (index, -index, -54)
             assert dot[b"material"][b"pda_icons_dif"] == {b"positionU": 0, b"positionV": 6}
@@ -124,30 +124,34 @@ def run(name, r, game, *args):
 for start, near in ((-6000, tools["CLOSE_Z"]), (-12760, -6000)):
     for z, factor in ((-39800, 1), (start, 1), ((start + near) / 2, 0.625), (near, 0.25), (0, 0.25)):
         r = [None] * 54
-        r[18], r[27] = z, 8
-        r[2] = {}
-        run("icon_scale", r, {}, start, near)
-        run("scale_icon", r, {}, 27, 28)
-        assert r[27] == 8 * factor and r[18] == z
+        r[18], r[19], r[20], r[27] = z, 4, 6, 8
+        run("scale_icons", r, {}, start, near, 21, 19, 20)
+        run("scale_icons", r, {}, start, near, 28, 27)
+        assert (r[18], r[19], r[20], r[27]) == (z, 4 * factor, 6 * factor, 8 * factor)
 
 
-scaled, constants = fragment(lambda code, keys: dots.update(code, keys, tools["scale_icon"](keys, 37, 38)), 2021)
-objects[b"icon_multiplier"] = 0.25
+def scale(keys, scratch, size):
+    return tools["scale_icons"](keys, -6000, tools["CLOSE_Z"], scratch, size)
+
+
+scaled, constants = fragment(lambda code, keys: dots.update(code, keys, scale(keys, 38, 37)), 2021)
 r = [None] * 54
 r[2], r[6], r[14], r[15], r[18], r[21] = objects, 0, 120, -130, tools["CLOSE_Z"], 0
-execute(scaled, r, {dots.METHOD: point, "count": 2}, constants)
+execute(scaled, r, {dots.METHOD: point, "count": 3}, constants)
 assert pool[129][b"scale"]["xyz"] == (1.35 / 4, 1.35 / 4, 1)
-assert pool[2][b"scale"]["xyz"] == (1.7 / 4, 1.7 / 4, 1)
+assert pool[258][b"scale"]["xyz"] == (1.7 / 4, 1.7 / 4, 1)
+assert pool[3][b"scale"]["xyz"] == (1.7 / 4, 1.7 / 4, 1)
 
 
 keys = Constants(type("Proto", (), {"constants": []}))
 branch = [abc("MOVE", 0)] * 2029 + [abc("EQ", 0, 25, 26), dots.jump(1), abc("LOADBOOL", 24, 1)]
-fixed = tools["fixed_icons"](branch, keys)[2029:]
+fixed = tools["fixed_icons"](branch, keys, scale(keys, 28, 27))[2029:]
 for zoomed, kind, size in ((True, 1, None), (False, 13, 2.2), (False, 1, 4)):
     icon = {b"scale": vector()}
     for factor in (1, 0.25, 0.25, 1):
         r = [None] * 54
-        r[2] = {b"icon": {1: icon}, b"icon_multiplier": factor}
+        r[2] = {b"icon": {1: icon}}
+        r[18] = -6000 if factor == 1 else tools["CLOSE_Z"]
         r[22], r[25], r[26] = 1, zoomed, True
         execute(fixed, r, {b"type": kind}, keys.additions)
         assert bool(r[24]) == zoomed

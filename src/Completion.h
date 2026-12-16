@@ -11,6 +11,7 @@ struct Point
     bool resource;
     float opacity;
     float centerX, centerY;
+    bool sam{};
 
     void Center();
 };

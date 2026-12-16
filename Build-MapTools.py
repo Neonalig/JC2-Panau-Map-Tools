@@ -141,33 +141,26 @@ def location_opacity(keys):
     ]
 
 
-def icon_scale(keys, start, near):
-    # R18 is the map camera Z. Keep the multiplier below the icon loop's call frames.
-    load = keys.load
-    return [
-        load(28, start), abc("SUB", 28, 18, 28), load(29, 0.75 / (near - start)),
-        abc("MUL", 28, 28, 29), load(29, 1), abc("SUB", 28, 29, 28),
-        abc("LT", 0, 29, 28), jump(1), abc("MOVE", 28, 29),
-        load(29, 0.25), abc("LT", 0, 28, 29), jump(1), abc("MOVE", 28, 29),
-        load(29, b"icon_multiplier"), abc("SETTABLE", 2, 29, 28),
+def scale_icons(keys, start, near, scratch, *sizes):
+    # R18 is camera Z. Apply the curve to each fresh stock size.
+    a, b = scratch, scratch + 1
+    body = [
+        abc("SUB", a, 18, a), keys.load(b, 0.75 / (near - start)),
+        abc("MUL", a, a, b), keys.load(b, 1), abc("SUB", a, b, a),
+        keys.load(b, 0.25), abc("LT", 0, a, b), jump(1), abc("MOVE", a, b),
+        *(abc("MUL", size, size, a) for size in sizes),
     ]
+    return [keys.load(a, start), abc("LT", 0, a, 18), jump(len(body)), *body]
 
 
-def scale_icon(keys, register, scratch):
-    return [
-        keys.load(scratch, b"icon_multiplier"), abc("GETTABLE", scratch, 2, scratch),
-        abc("MUL", register, register, scratch),
-    ]
-
-
-def fixed_icons(code, keys):
+def fixed_icons(code, keys, scale):
     # Some icons skip the zoom loop. Reapply their initial size before scaling.
     if code[2029] != abc("EQ", 0, 25, 26) or code[2030] & 63 != abc("JMP", 0):
         raise ValueError("Stock fixed icon branch changed")
     fixed = [
         keys.global_(25, b"type"), keys.load(26, 13), keys.load(27, 4),
         abc("EQ", 0, 25, 26), jump(1), keys.load(27, 2.2),
-        *scale_icon(keys, 27, 28),
+        *scale,
         keys.load(25, b"icon"), abc("GETTABLE", 25, 2, 25), abc("GETTABLE", 25, 25, 22),
         keys.load(26, b"scale"), abc("GETTABLE", 25, 25, 26),
         keys.load(28, b"set"), abc("SELF", 25, 25, 28),
@@ -180,12 +173,15 @@ def fixed_icons(code, keys):
 def settlement_fade(code, keys, closer, shrink):
     near = CLOSE_Z if closer else STOCK_CLOSE_Z
     start = STOCK_CLOSE_Z if closer else near - 0.2 * (near + 39800.0)
+    def scale(scratch, *sizes):
+        return scale_icons(keys, start, near, scratch, *sizes)
+
     if shrink:
         if code[2427] != keys.load(28, b"rico") or code[2431] != abc("MOVE", 30, 27):
             raise ValueError("Stock player arrow scale changed")
-        code = insert(code, 2427, scale_icon(keys, 27, 28))
+        code = insert(code, 2427, scale(28, 27))
     if shrink == 2:
-        code = insert(code, 2269, scale_icon(keys, 23, 24))
+        code = insert(code, 2269, scale(24, 23))
     # R21 is free between the clouds update and the end of the icon loop.
     opacity = [
         keys.load(21, near),
@@ -199,15 +195,14 @@ def settlement_fade(code, keys, closer, shrink):
     if code[2117] != abc("LT", 0, 25, 250 + keys.index(14.0)):
         raise ValueError("Stock settlement filter changed")
     code = insert(code, 2130, location_opacity(keys), enter=True)
-    if shrink:
-        opacity += icon_scale(keys, start, near)
     if shrink == 2:
-        code = fixed_icons(code, keys)
-        opacity += [abc("MUL", 19, 19, 28), abc("MUL", 20, 20, 28)]
-    # Refresh the visible targets before scoring their location icons.
+        code = fixed_icons(code, keys, scale(28, 27))
     import completion_dots
-    code = completion_dots.update(code, keys, scale_icon(keys, 37, 38) if shrink == 2 else ())
-    return insert(code, 2021, opacity)
+    code = completion_dots.update(code, keys, scale(38, 37) if shrink == 2 else ())
+    code = insert(code, 2021, opacity)
+    if shrink == 2:
+        code = insert(code, 2009, scale(21, 19, 20), enter=True)
+    return code
 
 
 def frame_delta(keys):

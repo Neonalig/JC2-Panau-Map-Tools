@@ -7,6 +7,7 @@ POOL_SIZE = 128
 POOL = b"completion_dots"
 METHOD = b"GetMapPoint"
 RED = b"destructible_tint"
+PURPLE = b"sam_tint"
 
 
 def loop(register, body):
@@ -30,21 +31,30 @@ def setup(code, keys):
         load(20, b"positionU"), load(21, 0), abc("SETTABLE", 19, 20, 21),
         load(20, b"positionV"), load(21, 6), abc("SETTABLE", 19, 20, 21),
     ]
-    tint = [
-        load(19, b"material"), abc("GETTABLE", 19, 18, 19),
-        load(20, b"diffuse"), load(21, RED), abc("GETTABLE", 21, 2, 21),
-        abc("SETTABLE", 19, 20, 21),
-    ]
-    # Slots 1..128 are red. The second half keeps the stock cyan material.
+
+    def tint(name):
+        return [
+            load(19, b"material"), abc("GETTABLE", 19, 18, 19),
+            load(20, b"diffuse"), load(21, name), abc("GETTABLE", 21, 2, 21),
+            abc("SETTABLE", 19, 20, 21),
+        ]
+
+    def color(name, r, g, b):
+        return [
+            keys.global_(15, b"Color"), load(17, b"new"), abc("SELF", 15, 15, 17),
+            load(17, r), load(18, g), load(19, b), abc("CALL", 15, 5, 2),
+            load(16, name), abc("SETTABLE", 2, 16, 15),
+        ]
+
     pool = [
-        keys.global_(15, b"Color"), load(17, b"new"), abc("SELF", 15, 15, 17),
-        load(17, 255), load(18, 0), load(19, 0), abc("CALL", 15, 5, 2),
-        load(16, RED), abc("SETTABLE", 2, 16, 15),
+        *color(RED, 255, 0, 0), *color(PURPLE, 192, 48, 255),
         abc("NEWTABLE", 14), load(15, POOL), abc("SETTABLE", 2, 15, 14),
         load(15, 0), load(16, POOL_SIZE), load(17, 1),
-        *loop(15, clone + tint),
+        *loop(15, clone + tint(RED)),
         load(15, POOL_SIZE), load(16, POOL_SIZE * 2), load(17, 1),
         *loop(15, clone),
+        load(15, POOL_SIZE * 2), load(16, POOL_SIZE * 3), load(17, 1),
+        *loop(15, clone + tint(PURPLE)),
     ]
     return insert(code, 690, pool)
 
@@ -57,7 +67,7 @@ def update(code, keys, scale=()):
     count = [
         abc("MOVE", 26, 23), abc("MOVE", 27, 22), load(28, 0),
         abc("MOVE", 29, 14), abc("MOVE", 30, 15), abc("MOVE", 31, 18),
-        abc("CALL", 26, 6, 2),
+        abc("MOVE", 32, 19), abc("MOVE", 33, 20), abc("CALL", 26, 8, 2),
     ]
     draw = [
         abc("MOVE", 31, 23), abc("MOVE", 32, 22), abc("MOVE", 33, 27),
@@ -70,13 +80,15 @@ def update(code, keys, scale=()):
         abc("MOVE", 37, 31), abc("MOVE", 38, 32), load(39, -54), abc("CALL", 35, 5, 1),
         load(35, b"scale"), abc("GETTABLE", 35, 30, 35),
         load(37, b"set"), abc("SELF", 35, 35, 37),
-        load(37, 1.7), load(38, 0.35), abc("MUL", 38, 38, 34), abc("SUB", 37, 37, 38),
+        load(37, 1.7), load(38, 1), abc("EQ", 0, 34, 38), jump(1), load(37, 1.35),
         *scale, abc("MOVE", 38, 37), load(39, 1), abc("CALL", 35, 5, 1),
     ]
     body = [
         load(31, b"active"), abc("LOADBOOL", 32, 0),
         abc("GETTABLE", 30, 24, 27), abc("SETTABLE", 30, 31, 32),
         abc("ADD", 30, 27, 28), abc("GETTABLE", 30, 24, 30), abc("SETTABLE", 30, 31, 32),
+        load(30, POOL_SIZE * 2), abc("ADD", 30, 27, 30),
+        abc("GETTABLE", 30, 24, 30), abc("SETTABLE", 30, 31, 32),
         abc("LE", 0, 27, 26), jump(len(draw)), *draw,
     ]
     refresh = [

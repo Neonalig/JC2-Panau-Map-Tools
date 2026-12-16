@@ -154,8 +154,12 @@ int main(int argc, char** argv)
     Progress progress;
     if (!CheckObjects(progress) || !CheckSettlements(progress) || !CheckLiveObjects())
         return 3;
+    const std::vector<Entry> sams{{43, 1, 'T', 0, 0}, {51, 1, 'T', 1, 2}};
+    const auto enabled = Filter(sams, progress, true);
+    if (!Filter(sams, progress).empty() || enabled.size() != 1 || !enabled[0].sam || enabled[0].x != 1)
+        return 6;
     const auto filtered = Filter({{42, 1, 'R', 0, 0}, {43, 1, 'T', 0, 0}, {44, 1, 'B', 0, 0},
-        {45, 1, 'I', 0, 0}, {99, 1, 'R', 11, 12, 80, 160}, {222, 3, 'R', 30, 80}, {777, 99, 'T', 19, 20}}, progress);
+        {45, 1, 'I', 0, 0}, {99, 1, 'R', 11, 12, 80, 160}, {222, 3, 'R', 30, 80}, {777, 99, 'T', 19, 20}}, progress, true);
     if (filtered.size() != 2 || !filtered[0].resource || filtered[0].x != 11 || filtered[1].resource ||
         filtered[0].centerX != 80 || filtered[0].centerY != 160)
         return 4;
