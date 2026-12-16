@@ -1,22 +1,37 @@
 # Install
 
-Requires the Steam Win32 version of Just Cause 2. Copy the archive's `dropzone` folder into the game folder. Remove `dropzone/PanauMapTools` to uninstall.
+Requires Steam Win32 Just Cause 2 and JC2 Asset Composition 0.5.0 or later.
 
-To change map settings, edit `PanauMapTools.ini` and rebuild with Python 3.10 or later. Install the resulting PDA bundle with the game closed.
+1. Exit JC2. Disable older standalone and combined PDA packs. Move loose copies of `pda.blz` out of dropzone.
+2. Install JC2 Asset Composition and Panau Map Tools in Vortex. Deploy both mods.
+3. Install Black Market Weapon Icons separately if wanted.
+
+To uninstall, disable Panau Map Tools and redeploy. Check `JC2AssetComposition.log` for PDA conflicts.
+
+## Preview Test
+
+- Open the PDA. Check coastlines and faction borders stay aligned while panning and zooming.
+- Zoom from the overview to maximum. Icons should stay hidden through 50% zoom and fade to full strength by 85%.
+- Pan at all four edges, then drag empty space. Check that waypoints remain selectable.
+- Repeat on the beacon drop map. Check the Black Market opens.
+- Repeat with Black Market Weapon Icons enabled.
+
+## Build
+
+Edit `PanauMapTools.ini` and rebuild from this folder with Python 3.10 or later and PowerShell 7.4 or later.
 
 ```powershell
-python Build-MapTools.py "<game folder>" build/dropzone/PanauMapTools/gui/pda.blz
+& "../Vortex Extension/build-fomods.ps1" -Project "Panau Map Tools" -Configuration Release -GamePath "<game folder>"
 ```
 
 - `EdgePan` pans near the screen edge.
 - `InvertWheel` reverses mouse wheel zoom.
 - `CloserZoom` extends the maximum zoom.
 
-Only one loose `pda.blz` should be installed. Pass `--source "<other mod's pda.blz>"` to apply map controls to an existing PDA bundle, such as the Black Market Weapon Icons package.
+For a standalone test, build a loose bundle and disable other PDA mods. Delete the loose bundle after testing.
 
-## Preview Test
+```powershell
+python Build-MapTools.py "<game folder>" build/dropzone/PanauMapTools/gui/pda.blz
+```
 
-- Pan at each screen edge on the PDA and beacon drop maps.
-- Drag from empty space near a waypoint or drop target. Check that the cursor can still select those targets.
-- Set `InvertWheel=yes`, rebuild, and check mouse-wheel zoom. Check gamepad zoom separately.
-- Set `CloserZoom=yes`, rebuild, and zoom all the way in.
+Pass `--source "<other mod's pda.blz>"` to test against an existing bundle.

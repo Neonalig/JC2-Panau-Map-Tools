@@ -51,19 +51,25 @@ def edge_pan(keys):
         skip_when(name)
 
     code += [
+        # SELF writes the receiver into A+1. Keep the method key outside both outputs.
         keys.global_(18, b"Game"),
-        keys.load(19, b"GetCursorPos"),
-        abc("SELF", 18, 18, 19),
+        keys.load(20, b"GetCursorPos"),
+        abc("SELF", 18, 18, 20),
         keys.load(20, 90.0),
         keys.load(21, 1.0),
         abc("CALL", 18, 4, 3),
+        keys.load(20, None),
+        abc("EQ", 1, 18, 20), jump(0),
+        abc("EQ", 1, 19, 20), jump(0),
         keys.global_(20, b"Game"),
-        keys.load(21, b"GetCurrentDisplayResolution"),
-        abc("SELF", 20, 20, 21),
+        keys.load(22, b"GetCurrentDisplayResolution"),
+        abc("SELF", 20, 20, 22),
         abc("CALL", 20, 2, 2),
+        keys.load(21, None),
+        abc("EQ", 1, 20, 21), jump(0),
         keys.global_(21, b"Game"),
-        keys.load(22, b"GetDisplayResolution"),
-        abc("SELF", 21, 21, 22),
+        keys.load(23, b"GetDisplayResolution"),
+        abc("SELF", 21, 21, 23),
         abc("MOVE", 23, 20),
         abc("CALL", 21, 3, 3),
         keys.load(20, None),
@@ -87,11 +93,46 @@ def edge_pan(keys):
     return code
 
 
+def icon_fade(keys):
+    def rk(value):
+        return 250 + keys.original.index(value)
+
+    # R18 holds the current camera Z after the stock layer cameras have synced.
+    # Fade the group so individual icon pulses and visibility flags still apply.
+    fade = [
+        abc("GETTABLE", 19, 1, rk(b"zoom_out_max")),
+        abc("GETTABLE", 20, 1, rk(b"zoom_in_max")),
+        abc("SUB", 20, 20, 19),
+        abc("SUB", 19, 18, 19),
+        abc("DIV", 19, 19, 20),
+        keys.load(20, 0.5),
+        abc("SUB", 19, 19, 20),
+        keys.load(20, 0.35),
+        abc("DIV", 19, 19, 20),
+        abc("LT", 0, 19, rk(0.0)), jump(1), keys.load(19, 0.0),
+        abc("LT", 0, rk(1.0), 19), jump(1), keys.load(19, 1.0),
+        # smoothstep(t) = t*t*(3-2*t)
+        abc("MUL", 20, 19, rk(2.0)),
+        abc("SUB", 20, rk(3.0), 20),
+        abc("MUL", 19, 19, 19),
+        abc("MUL", 19, 19, 20),
+        abc("MUL", 19, 19, rk(100.0)),
+        abc("GETTABLE", 20, 2, rk(b"icon_parenten")),
+        abc("SETTABLE", 20, rk(b"opacity"), 19),
+    ]
+    return [
+        abc("EQ", 1, 6, rk(0.0)), jump(2),
+        abc("EQ", 0, 6, rk(11.0)), jump(len(fade)),
+    ] + fade
+
+
 def map_controls(root, settings):
     setup, update = root.children[1], root.children[4]
     changes = []
     keys = Constants(update)
-    code = update.code.copy()
+    if update.code[2001] != abc("GETTABLE", 18, 18, 250 + keys.index(b"z")):
+        raise ValueError("Stock map camera changed")
+    code = insert(update.code, 2002, icon_fade(keys))
 
     if settings["EdgePan"]:
         code = insert(code, 584, edge_pan(keys), enter=True)
@@ -104,8 +145,7 @@ def map_controls(root, settings):
             abc("UNM", 17, 17),
         ]
         code = insert(code, 498, invert)
-    if code != update.code:
-        changes.append((update, keys.additions, code, 54))
+    changes.append((update, keys.additions, code, 54))
 
     if settings["CloserZoom"]:
         keys = Constants(setup)
