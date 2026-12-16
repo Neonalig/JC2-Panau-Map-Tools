@@ -1,5 +1,6 @@
 """Run the injected marker instructions with mock PDA meshes and volatile call frames."""
 
+from math import isclose
 import operator
 from pathlib import Path
 import runpy
@@ -8,13 +9,18 @@ import sys
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 import completion_dots as dots
-from pda_bundle import BIAS, OPCODES, abc
+from pda_bundle import BIAS, OPCODES, abc, patch_bundle, patch_script, read_pda
 
 tools = runpy.run_path(str(root / "Build-MapTools.py"))
 Constants = tools["Constants"]
 
 
 def execute(code, registers, game, keys):
+    r = registers
+
+    def operand(index):
+        return keys[index - 250] if index >= 250 else r[index]
+
     pc = 0
     while pc < len(code):
         word = code[pc]
@@ -22,7 +28,6 @@ def execute(code, registers, game, keys):
         op = OPCODES[word & 63]
         a, b, c = word >> 24, (word >> 15) & 511, (word >> 6) & 511
         bx = (word >> 6) & 0x3ffff
-        r = registers
         if op == "LOADK":
             r[a] = keys[bx]
         elif op == "GETGLOBAL":
@@ -38,18 +43,18 @@ def execute(code, registers, game, keys):
         elif op == "MOVE":
             r[a] = r[b]
         elif op == "GETTABLE":
-            r[a] = r[b].get(r[c])
+            r[a] = r[b].get(operand(c))
         elif op == "SETTABLE":
             r[a][r[b]] = r[c]
         elif op == "SELF":
             r[a + 1] = r[b]
-            r[a] = r[b][r[c]]
+            r[a] = r[b][operand(c)]
         elif op == "CALL":
             result = r[a](*r[a + 1:a + b])
             assert len(result) == c - 1
             r[a:] = list(result) + [None] * (len(r) - a - len(result))
         elif op in ("EQ", "LE", "LT"):
-            if getattr(operator, op.lower())(r[b], r[c]) != bool(a):
+            if getattr(operator, op.lower())(operand(b), operand(c)) != bool(a):
                 pc += 1
         elif op == "JMP":
             pc += bx - BIAS
@@ -58,12 +63,13 @@ def execute(code, registers, game, keys):
             if r[a] <= r[a + 1]:
                 pc += bx - BIAS
         else:
-            r[a] = {"SUB": operator.sub, "MUL": operator.mul, "ADD": operator.add, "DIV": operator.truediv}[op](r[b], r[c])
+            r[a] = {"SUB": operator.sub, "MUL": operator.mul, "ADD": operator.add, "DIV": operator.truediv}[op](operand(b), operand(c))
     assert pc == len(code)
 
 
 def vector():
     def set_values(self, x, y, z):
+        self[b"x"] = x
         self["xyz"] = (x, y, z)
         return ()
     return {b"set": set_values}
@@ -121,34 +127,46 @@ def run(name, r, game, *args):
     execute(tools[name](keys, *args), r, game, keys.additions)
 
 
-for start, near in ((-6000, tools["CLOSE_Z"]), (-12760, -6000)):
-    for z, factor in ((-39800, 1), (start, 1), ((start + near) / 2, 0.625), (near, 0.25), (0, 0.25)):
+start, near = tools["STOCK_CLOSE_Z"], tools["CLOSE_Z"]
+minimum = tools["MIN_SCREEN_SCALE"]
+floor = minimum * near / start
+for size, intercept, slope in ((19, 4, 0.00024), (23, 22, 0.00024), (27, 4.5, 0.0009)):
+    base = intercept - start * slope
+    for z in (-39800, -12760, start, -5999, -5000, -4000, -3000, near, -4000, start, -15000):
         r = [None] * 54
-        r[18], r[19], r[20], r[27] = z, 4, 6, 8
-        run("scale_icons", r, {}, start, near, 21, 19, 20)
-        run("scale_icons", r, {}, start, near, 28, 27)
-        assert (r[18], r[19], r[20], r[27]) == (z, 4 * factor, 6 * factor, 8 * factor)
+        native = intercept - z * slope
+        r[18], r[size] = z, native
+        run("scale_icon", r, {}, size, base)
+        assert r[18] == z
+        if z <= start:
+            assert r[size] == native
+        else:
+            screen = r[size] / base * start / z
+            assert isclose(screen, 1 - (1 - minimum) * (z - start) / (near - start))
+
+r[2] = {b"rico": {b"scale": {b"x": 9}}}
+r[27] = 9
+seen = []
+run("arrow_trace", r, {dots.METHOD: lambda game, *args: seen.append(args) or ()})
+assert seen == [(-2, -15000, 9, 9)]
+run("arrow_trace", r, {})
 
 
-def scale(keys, scratch, size):
-    return tools["scale_icons"](keys, -6000, tools["CLOSE_Z"], scratch, size)
-
-
-scaled, constants = fragment(lambda code, keys: dots.update(code, keys, scale(keys, 38, 37)), 2021)
+scaled, constants = fragment(lambda code, keys: dots.update(code, keys, tools["scale_icon"](keys, 37)), 2021)
 r = [None] * 54
 r[2], r[6], r[14], r[15], r[18], r[21] = objects, 0, 120, -130, tools["CLOSE_Z"], 0
 execute(scaled, r, {dots.METHOD: point, "count": 3}, constants)
-assert pool[129][b"scale"]["xyz"] == (1.35 / 4, 1.35 / 4, 1)
-assert pool[258][b"scale"]["xyz"] == (1.7 / 4, 1.7 / 4, 1)
-assert pool[3][b"scale"]["xyz"] == (1.7 / 4, 1.7 / 4, 1)
+for slot, size in ((129, 1.35), (258, 1.7), (3, 1.7)):
+    x, y, depth = pool[slot][b"scale"]["xyz"]
+    assert x == y and isclose(x, size * floor) and depth == 1
 
 
 keys = Constants(type("Proto", (), {"constants": []}))
 branch = [abc("MOVE", 0)] * 2029 + [abc("EQ", 0, 25, 26), dots.jump(1), abc("LOADBOOL", 24, 1)]
-fixed = tools["fixed_icons"](branch, keys, scale(keys, 28, 27))[2029:]
+fixed = tools["fixed_icons"](branch, keys, tools["scale_icon"](keys, 27))[2029:]
 for zoomed, kind, size in ((True, 1, None), (False, 13, 2.2), (False, 1, 4)):
     icon = {b"scale": vector()}
-    for factor in (1, 0.25, 0.25, 1):
+    for factor in (1, floor, floor, 1):
         r = [None] * 54
         r[2] = {b"icon": {1: icon}}
         r[18] = -6000 if factor == 1 else tools["CLOSE_Z"]
@@ -156,7 +174,8 @@ for zoomed, kind, size in ((True, 1, None), (False, 13, 2.2), (False, 1, 4)):
         execute(fixed, r, {b"type": kind}, keys.additions)
         assert bool(r[24]) == zoomed
         if not zoomed:
-            assert icon[b"scale"]["xyz"] == (size * factor, size * factor, 1)
+            x, y, depth = icon[b"scale"]["xyz"]
+            assert x == y and isclose(x, size * factor) and depth == 1
 
 
 def location(game, index, x, y):
@@ -234,4 +253,39 @@ r = [None] * 54
 r[14], r[15], r[17] = 0, 0, 1
 run("edge_pan", r, {b"g_pc_gamepad": False, b"g_grab_map": False, b"g_grab_zoom_map": False}, True)
 assert r[14:16] == [0, 0]
+
+
+def verify_stock_zoom(asset):
+    def inspect(script):
+        update = script.children[4]
+        stock = update.code
+        for closer in (False, True):
+            for mode in (0, 1, 2):
+                keys = Constants(update)
+                code = tools["settlement_fade"](stock.copy(), keys, closer, mode)
+                constants = keys.original + keys.additions
+                icons = code[1999:code.index(stock[2009], 1999)]
+                arrow = code[code.index(stock[2418], 2418):code.index(stock[2435], 2435)]
+                mesh = vector()
+                for z in (-39800, -8000, -6001, -6000, -5999, -5520.7, -4000, -3206.3, -2000, -6000):
+                    r = [None] * 54
+                    r[2] = {b"map_cam": {b"position": {b"z": z}}, b"rico": {b"scale": mesh}}
+                    r[6] = 0
+                    execute(icons, r, {}, constants)
+                    execute(arrow, r, {}, constants)
+                    factor = (z / start) * (1 - 0.3 * (z - start) / (near - start))
+                    player = closer and mode != 0 and z > start
+                    expected = 9.9 * factor if player else 4.5 - 0.0009 * z
+                    assert isclose(mesh[b"x"], expected, rel_tol=1e-6)
+                    expected = 5.44 * factor if player and mode == 2 else 4 - 0.00024 * z
+                    assert isclose(r[19], expected, rel_tol=1e-6)
+                    assert isclose(r[20], expected * 1.5, rel_tol=1e-6)
+        return []
+
+    return patch_script(asset, tools["STOCK_MAP"], inspect)
+
+
+if len(sys.argv) == 2:
+    patch_bundle(read_pda(Path(sys.argv[1])), verify_stock_zoom)
+    print("PASS: stock arrow and icon instructions in all six zoom and shrink combinations.")
 print("PASS: dots, location opacity, timing, wheel direction, cursor anchoring and native fallback.")

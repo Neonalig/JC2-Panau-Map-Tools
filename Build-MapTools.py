@@ -10,6 +10,7 @@ STOCK_MOUSE = "d0e68f2189b98bcd74f1c54452020e9d3a3eb9a5d5ae6fd576fc12a4e6db4958"
 STOCK_MAP = "e0df4e33a78c4d22070f1b7b70983640a5dd13d2e8f835315de635c8b93d4e03"
 CLOSE_Z = -2000.0
 STOCK_CLOSE_Z = -6000.0
+MIN_SCREEN_SCALE = 0.70
 DEFAULTS = {"EdgePan": True, "InvertWheel": True, "CloserZoom": True, "FogOfWar": True,
             "FrameRateFix": True, "CursorZoom": True}
 SHRINK_MODES = (1, 0, 2)
@@ -141,16 +142,39 @@ def location_opacity(keys):
     ]
 
 
-def scale_icons(keys, start, near, scratch, *sizes):
-    # R18 is camera Z. Apply the curve to each fresh stock size.
-    a, b = scratch, scratch + 1
+def scale_icon(keys, size, base=None):
+    # Freeze the native size at the stock limit. Perspective magnifies the
+    # mesh by STOCK_CLOSE_Z / Z, so compensate before shrinking on screen.
+    a, b = size + 1, size + 2
+    rate = (1 - MIN_SCREEN_SCALE) / (CLOSE_Z - STOCK_CLOSE_Z)
     body = [
-        abc("SUB", a, 18, a), keys.load(b, 0.75 / (near - start)),
-        abc("MUL", a, a, b), keys.load(b, 1), abc("SUB", a, b, a),
-        keys.load(b, 0.25), abc("LT", 0, a, b), jump(1), abc("MOVE", a, b),
-        *(abc("MUL", size, size, a) for size in sizes),
+        abc("SUB", a, 18, a), keys.load(b, rate), abc("MUL", a, a, b),
+        keys.load(b, 1), abc("SUB", a, b, a),
+        keys.load(b, 1 / STOCK_CLOSE_Z), abc("MUL", b, 18, b),
+        abc("MUL", a, a, b),
+        keys.load(b, MIN_SCREEN_SCALE * CLOSE_Z / STOCK_CLOSE_Z),
+        abc("LT", 0, a, b), jump(1), abc("MOVE", a, b),
     ]
-    return [keys.load(a, start), abc("LT", 0, a, 18), jump(len(body)), *body]
+    if base is not None:
+        body.append(keys.load(size, base))
+    body.append(abc("MUL", size, size, a))
+    return [keys.load(a, STOCK_CLOSE_Z), abc("LT", 0, a, 18), jump(len(body)), *body]
+
+
+def arrow_trace(keys):
+    from completion_dots import METHOD
+
+    load = keys.load
+    trace = [
+        load(30, -2), abc("MOVE", 31, 18), abc("MOVE", 32, 27),
+        load(33, b"rico"), abc("GETTABLE", 33, 2, 33),
+        load(34, b"scale"), abc("GETTABLE", 33, 33, 34),
+        load(34, b"x"), abc("GETTABLE", 33, 33, 34), abc("CALL", 28, 6, 1),
+    ]
+    return [
+        keys.global_(29, b"Game"), load(28, METHOD), abc("GETTABLE", 28, 29, 28),
+        load(30, None), abc("EQ", 1, 28, 30), jump(len(trace)), *trace,
+    ]
 
 
 def fixed_icons(code, keys, scale):
@@ -173,15 +197,19 @@ def fixed_icons(code, keys, scale):
 def settlement_fade(code, keys, closer, shrink):
     near = CLOSE_Z if closer else STOCK_CLOSE_Z
     start = STOCK_CLOSE_Z if closer else near - 0.2 * (near + 39800.0)
-    def scale(scratch, *sizes):
-        return scale_icons(keys, start, near, scratch, *sizes)
+    if not closer:
+        shrink = 0
 
     if shrink:
         if code[2427] != keys.load(28, b"rico") or code[2431] != abc("MOVE", 30, 27):
             raise ValueError("Stock player arrow scale changed")
-        code = insert(code, 2427, scale(28, 27))
+        code = insert(code, 2435, arrow_trace(keys))
+        code = insert(code, 2427, scale_icon(keys, 27, 4.5 * (1 - STOCK_CLOSE_Z * 0.0002)))
     if shrink == 2:
-        code = insert(code, 2269, scale(24, 23))
+        # Scale before the mission animation and menu multipliers.
+        if code[2267] >> 24 != 24 or code[2004] >> 24 != 20:
+            raise ValueError("Stock map icon scale changed")
+        code = insert(code, 2267, scale_icon(keys, 23, 22 - STOCK_CLOSE_Z * 0.00024))
     # R21 is free between the clouds update and the end of the icon loop.
     opacity = [
         keys.load(21, near),
@@ -196,12 +224,12 @@ def settlement_fade(code, keys, closer, shrink):
         raise ValueError("Stock settlement filter changed")
     code = insert(code, 2130, location_opacity(keys), enter=True)
     if shrink == 2:
-        code = fixed_icons(code, keys, scale(28, 27))
+        code = fixed_icons(code, keys, scale_icon(keys, 27))
     import completion_dots
-    code = completion_dots.update(code, keys, scale(38, 37) if shrink == 2 else ())
+    code = completion_dots.update(code, keys, scale_icon(keys, 37) if shrink == 2 else ())
     code = insert(code, 2021, opacity)
     if shrink == 2:
-        code = insert(code, 2009, scale(21, 19, 20), enter=True)
+        code = insert(code, 2004, scale_icon(keys, 19, 4 - STOCK_CLOSE_Z * 0.00024))
     return code
 
 

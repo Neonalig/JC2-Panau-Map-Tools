@@ -108,7 +108,21 @@ int __cdecl GetMapPoint(void* state)
     const auto push = reinterpret_cast<PushNumber>(image + kPushNumber);
     static Markers markers;
     static std::mutex mutex;
-    const float index = read(state, 2, -2.0f);
+    const float index = read(state, 2, -3.0f);
+    if (index == -2)
+    {
+        static thread_local ULONGLONG nextTrace{};
+        const auto now = GetTickCount64();
+        if (*logPath && now >= nextTrace)
+        {
+            char message[128];
+            sprintf_s(message, "Camera Z %.1f. Arrow scale requested %.3f, applied %.3f.",
+                read(state, 3, 0), read(state, 4, 0), read(state, 5, 0));
+            Log(message);
+            nextTrace = now + 1000;
+        }
+        return 0;
+    }
     if (index == 0 || index == -1)
     {
         const float x = read(state, 3, 0);
