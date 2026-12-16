@@ -8,6 +8,8 @@ from pda_bundle import abc, abx, insert, jump, patch_bundle, patch_script, read_
 
 STOCK_MOUSE = "d0e68f2189b98bcd74f1c54452020e9d3a3eb9a5d5ae6fd576fc12a4e6db4958"
 STOCK_MAP = "e0df4e33a78c4d22070f1b7b70983640a5dd13d2e8f835315de635c8b93d4e03"
+CLOSE_Z = -3400.0
+DEFAULTS = {"EdgePan": True, "InvertWheel": False, "CloserZoom": True, "FogOfWar": True}
 
 
 class Constants:
@@ -130,22 +132,36 @@ def map_controls(root, settings):
     setup, update = root.children[1], root.children[4]
     changes = []
     keys = Constants(update)
-    if update.code[2001] != abc("GETTABLE", 18, 18, 250 + keys.index(b"z")):
-        raise ValueError("Stock map camera changed")
-    code = insert(update.code, 2002, icon_fade(keys))
+    code = update.code.copy()
+    if settings["FogOfWar"]:
+        if code[2001] != abc("GETTABLE", 18, 18, 250 + keys.index(b"z")):
+            raise ValueError("Stock map camera changed")
+        code = insert(code, 2002, icon_fade(keys))
 
-    if settings["EdgePan"]:
-        code = insert(code, 584, edge_pan(keys), enter=True)
+    if settings["CloserZoom"]:
+        # The update compares the proposed camera Z, then reloads the limit on overshoot.
+        for pc, register in ((635, 23), (638, 22)):
+            if code[pc] != abc("GETTABLE", register, 1, 250 + keys.index(b"zoom_in_max")):
+                raise ValueError("Stock map zoom clamp changed")
+            code[pc] = keys.load(register, CLOSE_Z)
+
     if settings["InvertWheel"]:
+        # R17 is final after gamepad polling and right-button drag zoom.
         invert = [
-            keys.global_(18, b"g_pc_gamepad"),
-            abc("LOADBOOL", 19, 0),
-            abc("EQ", 0, 18, 19),
+            abc("LOADBOOL", 24, 1),
+            keys.global_(23, b"g_pc_gamepad"),
+            abc("EQ", 1, 23, 24),
+            jump(4),
+            keys.global_(23, b"g_grab_zoom_map"),
+            abc("EQ", 1, 23, 24),
             jump(1),
             abc("UNM", 17, 17),
         ]
-        code = insert(code, 498, invert)
-    changes.append((update, keys.additions, code, 54))
+        code = insert(code, 620, invert, enter=True)
+    if settings["EdgePan"]:
+        code = insert(code, 584, edge_pan(keys), enter=True)
+    if code != update.code:
+        changes.append((update, keys.additions, code, 54))
 
     if settings["CloserZoom"]:
         keys = Constants(setup)
@@ -153,7 +169,7 @@ def map_controls(root, settings):
         if code[45] != abc("SETTABLE", 1, 250 + keys.index(b"zoom_in_max"), 250 + keys.index(-6000.0)):
             raise ValueError("Stock map zoom limit changed")
         code[45] = abc("SETTABLE", 1, 250 + keys.index(b"zoom_in_max"), 3)
-        code = insert(code, 45, [keys.load(3, -3400.0)])
+        code = insert(code, 45, [keys.load(3, CLOSE_Z)])
         changes.append((setup, keys.additions, code, 39))
     return changes
 
@@ -178,8 +194,7 @@ def main():
     ini = ConfigParser()
     with args.ini.open(encoding="utf-8-sig") as config:
         ini.read_file(config)
-    settings = {name: ini.getboolean("Map", name, fallback=default)
-                for name, default in (("EdgePan", True), ("InvertWheel", False), ("CloserZoom", False))}
+    settings = {name: ini.getboolean("Map", name, fallback=default) for name, default in DEFAULTS.items()}
     data = build(args.game, args.source, settings)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("xb") as output:
