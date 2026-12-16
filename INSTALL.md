@@ -32,7 +32,7 @@ FogOfWar=1
 
 The map shows up to 128 nearby dots at once. Only locations with visible targets fade, including industrial sites, bases and towns. Missions and races keep their icons. Completed and undiscovered settlements have no dots. Preview builds always log. Release builds log only with `Logging=1`. Keep `JC2PanauMapTools.log` and `JC2AssetComposition.log` for troubleshooting.
 
-## Preview Test
+## Gameplay Checks
 
 - Check coastlines and faction borders stay aligned while panning and zooming. Drag empty space and check that waypoints remain selectable.
 - Point at an off-center road junction. Scroll in and out, then drag from the junction. Check the junction stays under the cursor until you reach a map boundary.
