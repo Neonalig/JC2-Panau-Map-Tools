@@ -23,3 +23,5 @@ python Build-MapTools.py "<game folder>" build/dropzone/PanauMapTools/gui/pda.bl
 ## Settlement data
 
 CMake generates `settlements.csv` from [JC2MapViewer](https://github.com/KarboniteKream/JC2MapViewer/tree/2829f03820fef5a613d9edb61419704f4c6d75a6/JC2Save) data in `data/JC2MapViewer`. Run `python data/catalog.py build/settlements.csv` to regenerate separately. The XML files and derived catalog use the [LGPL 2.1](data/JC2MapViewer/License.txt). See [data credits](data/NOTICE.txt).
+
+Just Cause 2 © 2010 Square Enix Ltd. Developed by Avalanche Studios. All game assets, trademarks and other third-party materials belong to their respective owners. This unofficial project is not affiliated with or endorsed by Square Enix or Avalanche Studios.

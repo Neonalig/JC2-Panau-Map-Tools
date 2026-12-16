@@ -1,3 +1,4 @@
 /build/
 /releases/
 __pycache__/
+/local/
