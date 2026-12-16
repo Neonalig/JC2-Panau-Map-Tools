@@ -1,5 +1,6 @@
 #include "Completion.h"
 #include "JC2Logging.h"
+#include "JC2Handlers.h"
 
 #include <Windows.h>
 #include <algorithm>
@@ -96,6 +97,7 @@ struct Markers
 
 int __cdecl GetMapPoint(void* state)
 {
+    const jc2::HandlerScope handler("PanauMapTools::GetMapPoint");
     const auto read = reinterpret_cast<ReadNumber>(image + kReadNumber);
     const auto push = reinterpret_cast<PushNumber>(image + kPushNumber);
     static Markers markers;
@@ -145,6 +147,7 @@ int __cdecl GetMapPoint(void* state)
 
 int __cdecl GetMapDelta(void* state)
 {
+    const jc2::HandlerScope handler("PanauMapTools::GetMapDelta");
     static maptools::MapClock clock;
     static std::mutex mutex;
     float delta;
@@ -161,6 +164,7 @@ int __cdecl GetMapDelta(void* state)
 
 void __cdecl RegisterMethods(void* state, const char* name, Method cursor)
 {
+    const jc2::HandlerScope handler("PanauMapTools::RegisterMethods");
     const auto add = reinterpret_cast<Register>(image + kRegisterMethod);
     add(state, name, cursor);
     add(state, "GetMapPoint", GetMapPoint);

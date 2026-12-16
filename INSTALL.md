@@ -1,9 +1,9 @@
 # Panau Map Tools
 
-Requires Steam Win32 Just Cause 2 and JC2 Asset Composition 0.7.0 or later.
+Requires Steam Win32 Just Cause 2 and JC2 Asset Composition 0.7.6 or later.
 
 1. Exit JC2. Disable older standalone and combined PDA packs. Move loose copies of `pda.blz` out of dropzone.
-2. Install JC2 Asset Composition and Panau Map Tools in Vortex. Choose map settings and deploy both mods.
+2. Deploy JC2 Asset Composition first. Install Panau Map Tools, choose map settings and deploy.
 3. Install Black Market Weapon Icons separately if wanted.
 
 To uninstall, disable Panau Map Tools and redeploy.
