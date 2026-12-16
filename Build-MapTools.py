@@ -143,6 +143,8 @@ REVEAL = b"panau_reveal"
 
 
 def settlement_progress(reset, fog):
+    from completion_dots import METHOD
+
     keys = Constants(reset)
 
     def rk(value):
@@ -150,7 +152,6 @@ def settlement_progress(reset, fog):
 
     # Cache once per PDA reset. R29 holds the discovered legend ID and R17 the icon index.
     reveal = [
-        keys.global_(32, b"Game"),
         abc("SELF", 32, 32, rk(b"GetSettlementPDAName")),
         abc("SUB", 34, 17, rk(1.0)),
         abc("CALL", 32, 3, 3),
@@ -170,8 +171,11 @@ def settlement_progress(reset, fog):
     code = insert(reset.code, 531, [
         abc("GETTABLE", 31, 1, rk(REVEAL)),
         abc("SETTABLE", 31, 17, rk(0.0)),
-        abc("LT", 0, rk(4.0), 29), jump(len(reveal) + 2),
-        abc("LT", 0, 29, rk(14.0)), jump(len(reveal)),
+        abc("LT", 0, rk(4.0), 29), jump(len(reveal) + 6),
+        abc("LT", 0, 29, rk(14.0)), jump(len(reveal) + 4),
+        keys.global_(32, b"Game"),
+        abc("GETTABLE", 33, 32, rk(METHOD)),
+        abc("EQ", 1, 33, rk(None)), jump(len(reveal)),
         *reveal,
     ], enter=True)
     code = insert(code, 249, [
