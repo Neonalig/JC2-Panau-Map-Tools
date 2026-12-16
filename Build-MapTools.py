@@ -10,9 +10,9 @@ STOCK_MOUSE = "d0e68f2189b98bcd74f1c54452020e9d3a3eb9a5d5ae6fd576fc12a4e6db4958"
 STOCK_MAP = "e0df4e33a78c4d22070f1b7b70983640a5dd13d2e8f835315de635c8b93d4e03"
 CLOSE_Z = -3400.0
 STOCK_CLOSE_Z = -6000.0
-ZOOM_SENSITIVITIES = (25, 50, 100, 200, 400)
-DEFAULTS = {"EdgePan": True, "InvertWheel": False, "CloserZoom": True, "FogOfWar": True,
-            "ZoomSensitivity": 200}
+ZOOM_SENSITIVITIES = (25, 50, 100, 200, 400, 800, 1600)
+DEFAULTS = {"EdgePan": True, "InvertWheel": True, "CloserZoom": True, "FogOfWar": True,
+            "ZoomSensitivity": 400}
 
 
 class Constants:
