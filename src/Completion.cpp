@@ -20,7 +20,7 @@ struct Entry
     Key key;
     DWORD settlement;
     char kind;
-    float x, y;
+    float x, y, centerX, centerY;
 };
 
 struct Progress
@@ -34,11 +34,13 @@ std::vector<Entry> LoadCatalog(const std::filesystem::path& file)
     std::ifstream input(file);
     std::vector<Entry> entries;
     Entry row{};
-    char a, b, c, d;
-    while (input >> std::hex >> row.key >> a >> row.settlement >> b >> row.kind >> c >> row.x >> d >> row.y)
+    char a, b, c, d, e, f;
+    while (input >> std::hex >> row.key >> a >> row.settlement >> b >> row.kind >> c >> row.x >> d >> row.y
+                 >> e >> row.centerX >> f >> row.centerY)
     {
-        if (a != ',' || b != ',' || c != ',' || d != ',' || entries.size() >= 5364 ||
-            !(row.x >= 0 && row.x <= 32768 && row.y >= 0 && row.y <= 32768))
+        if (a != ',' || b != ',' || c != ',' || d != ',' || e != ',' || f != ',' || entries.size() >= 5364 ||
+            !(row.x >= 0 && row.x <= 32768 && row.y >= 0 && row.y <= 32768 &&
+              row.centerX >= 0 && row.centerX <= 32768 && row.centerY >= 0 && row.centerY <= 32768))
             return {};
         entries.push_back(row);
     }
@@ -179,7 +181,7 @@ std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, const Pro
         default: continue;
         }
         if (!completed->count(row.key))
-            points.push_back({row.x, row.y, row.kind == 'R', found->second});
+            points.push_back({row.x, row.y, row.kind == 'R', found->second, row.centerX, row.centerY});
     }
     return points;
 }
@@ -206,4 +208,61 @@ std::vector<maptools::Point> maptools::Remaining() noexcept
     {
         return {};
     }
+}
+
+void maptools::Point::Center()
+{
+    x -= 16384.0f;
+    y = 16384.0f - y;
+    centerX -= 16384.0f;
+    centerY = 16384.0f - centerY;
+}
+
+void maptools::VisibleMarkers::Select(const std::vector<Point>& candidates, float x, float y, float z, float aspect)
+{
+    constexpr size_t maxDots = 128;
+    points.clear();
+    nearest = {};
+    // The map fits 32768 metres vertically at Z=-39800. Keep a margin for the dot radius.
+    const float halfHeight = -z * (16384.0f / 39800.0f);
+    for (const auto& point : candidates)
+    {
+        if (point.opacity > 0 && std::abs(point.x - x) <= halfHeight * aspect + 32 &&
+            std::abs(point.y - y) <= halfHeight + 32)
+            points.push_back(point);
+    }
+    if (points.size() > maxDots)
+    {
+        const auto distance = [x, y](const Point& p) {
+            return (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+        };
+        std::nth_element(points.begin(), points.begin() + maxDots, points.end(),
+            [&](const auto& a, const auto& b) { return distance(a) < distance(b); });
+        points.resize(maxDots);
+    }
+}
+
+float maptools::VisibleMarkers::Opacity(float iconX, float iconY)
+{
+    // Allow rounding between the PDA icon coordinates and the catalog center.
+    for (const auto& point : points)
+    {
+        const float dx = iconX - point.centerX;
+        const float dy = iconY - point.centerY;
+        const float distanceSquared = dx * dx + dy * dy;
+        if (nearest.distanceSquared < 0 || distanceSquared < nearest.distanceSquared)
+            nearest = {distanceSquared, iconX, iconY, point.centerX, point.centerY};
+        if (distanceSquared <= tolerance * tolerance)
+            return std::clamp(point.opacity, 0.0f, 1.0f);
+    }
+    return 0;
+}
+
+float maptools::MapClock::Step(std::int64_t now, std::int64_t frequency)
+{
+    const auto previous = last;
+    last = now;
+    if (previous > 0 && now > previous && frequency > 0 && now - previous <= frequency / 10)
+        return static_cast<float>(now - previous) / static_cast<float>(frequency);
+    return 1.0f / 60.0f;
 }

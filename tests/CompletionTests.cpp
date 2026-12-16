@@ -40,6 +40,39 @@ bool CheckObjects(Progress& progress)
     return ReadBits(tree, progress) && progress.bits.count(44) == 1 && progress.unset.count(45) == 1;
 }
 
+bool CheckMarkerOwners()
+{
+    maptools::Point point{16384, 16384, true, 0.75f, 16234, 16484};
+    point.Center();
+    if (point.x != 0 || point.y != 0 || point.centerX != -150 || point.centerY != -100)
+        return false;
+
+    maptools::VisibleMarkers visible;
+    visible.Select({point, {0, 0, false, 0, 0, 0}, {4000, 0, true, 1, 300, 0}}, 0, 0, -3400, 1);
+    if (visible.points.size() != 1 || visible.Opacity(0, 0) || visible.Opacity(300, 0) ||
+        visible.Opacity(-150, -67) || visible.nearest.distanceSquared != 33 * 33)
+        return false;
+    if (visible.Opacity(-150, -68) != 0.75f || visible.Opacity(-150, -100) != 0.75f)
+        return false;
+
+    std::vector<maptools::Point> candidates(128, point);
+    candidates.push_back({1000, 0, false, 1, 700, 0});
+    visible.Select(candidates, 0, 0, -3400, 1);
+    if (visible.points.size() != 128 || visible.Opacity(700, 0) || visible.Opacity(-150, -100) != 0.75f)
+        return false;
+    visible.Select(candidates, 1000, 0, -3400, 1);
+    return visible.Opacity(700, 0) == 1 && visible.nearest.distanceSquared == 0;
+}
+
+bool CheckClock()
+{
+    maptools::MapClock clock;
+    constexpr float fallback = 1.0f / 60;
+    return clock.Step(1000, 1000) == fallback && clock.Step(1005, 1000) == 0.005f &&
+        clock.Step(1105, 1000) == 0.1f && clock.Step(1206, 1000) == fallback &&
+        clock.Step(1206, 1000) == fallback && clock.Step(1210, 0) == fallback;
+}
+
 bool CheckSettlements(Progress& progress)
 {
     BYTE icon[256]{}, handler[64]{}, owners[80]{}, info[64]{};
@@ -77,9 +110,12 @@ int main(int argc, char** argv)
     if (!CheckObjects(progress) || !CheckSettlements(progress))
         return 3;
     const auto filtered = Filter({{42, 1, 'R', 0, 0}, {43, 1, 'T', 0, 0}, {44, 1, 'B', 0, 0},
-        {45, 1, 'I', 0, 0}, {99, 1, 'R', 11, 12}, {222, 3, 'R', 30, 80}, {777, 99, 'T', 19, 20}}, progress);
-    if (filtered.size() != 2 || !filtered[0].resource || filtered[0].x != 11 || filtered[1].resource)
+        {45, 1, 'I', 0, 0}, {99, 1, 'R', 11, 12, 80, 160}, {222, 3, 'R', 30, 80}, {777, 99, 'T', 19, 20}}, progress);
+    if (filtered.size() != 2 || !filtered[0].resource || filtered[0].x != 11 || filtered[1].resource ||
+        filtered[0].centerX != 80 || filtered[0].centerY != 160)
         return 4;
-    std::puts("Checked settlement discovery, completion, save records and the point catalog.");
+    if (!CheckMarkerOwners() || !CheckClock())
+        return 5;
+    std::puts("Checked settlement discovery, completion, save records, marker ownership and map timing.");
     return 0;
 }

@@ -30,7 +30,8 @@ def catalog(source):
     table = ElementTree.parse(source / "Settlements.xml")
     ids = {s.get("id"): int(s.get("index")) if "index" in s.attrib else stronghold_key(s.get("name"))
            for s in table.findall("settlement")}
-    owners = {int(i.get("iid"), 16): ids[s.get("id")] for s in table.findall("settlementitems") for i in s}
+    centers = {s.get("id"): (s.attrib["x"], s.attrib["y"]) for s in table.findall("settlement")}
+    owners = {int(i.get("iid"), 16): s.get("id") for s in table.findall("settlementitems") for i in s}
     rows = []
     for source_name, kind in (("ResourceItemHandler", "R"), ("SaveBitStorage", "B"), ("TriggerSaveHandler", "T")):
         tree = ElementTree.parse(source / (source_name + ".xml"))
@@ -39,7 +40,9 @@ def catalog(source):
             if iid not in owners:
                 continue
             state = "I" if item.get("set") in ("true", "1") else kind
-            rows.append(f"{iid:08X}{oid:08X},{owners.pop(iid):08X},{state},{item['x']},{item['y']}\n")
+            owner = owners.pop(iid)
+            x, y = centers[owner]
+            rows.append(f"{iid:08X}{oid:08X},{ids[owner]:08X},{state},{item['x']},{item['y']},{x},{y}\n")
     if owners or len(rows) != 5364 or len(set(ids.values())) != 369:
         raise ValueError("Incomplete settlement catalog")
     return "".join(sorted(rows))

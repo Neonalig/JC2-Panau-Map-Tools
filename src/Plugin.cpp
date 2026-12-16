@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <mutex>
 #include <vector>
 
 namespace
@@ -17,7 +18,6 @@ constexpr DWORD kReadNumber = 0x69EE90;
 constexpr DWORD kPushNumber = 0x69FB20;
 constexpr DWORD kDisplayWidth = 0xC8C684;
 constexpr DWORD kDisplayHeight = 0xC8C688;
-constexpr size_t kMaxDots = 128;
 
 using Method = int(__cdecl*)(void*);
 using Register = void(__cdecl*)(void*, const char*, Method);
@@ -53,13 +53,14 @@ void Log(const char* message)
 struct Markers
 {
     std::vector<maptools::Point> points;
-    std::vector<maptools::Point> visible;
+    maptools::VisibleMarkers visible;
     ULONGLONG nextQuery{};
     ULONGLONG nextLog{};
 
     void Update(float x, float y, float z)
     {
-        visible.clear();
+        const auto previous = visible.nearest;
+        visible.points.clear();
         if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || z >= 0)
             return;
 
@@ -68,39 +69,26 @@ struct Markers
         {
             points = maptools::Remaining();
             for (auto& point : points)
-            {
-                point.x -= 16384.0f;
-                point.y = 16384.0f - point.y;
-            }
+                point.Center();
             nextQuery = now + 500;
         }
 
-        // The map fits 32768 metres vertically at Z=-39800. Keep a margin for the dot radius.
         const auto width = *reinterpret_cast<const DWORD*>(image + kDisplayWidth);
         const auto height = *reinterpret_cast<const DWORD*>(image + kDisplayHeight);
         const float aspect = width && height ? static_cast<float>(width) / static_cast<float>(height) : 16.0f / 9.0f;
-        const float halfHeight = -z * (16384.0f / 39800.0f);
-        for (const auto& point : points)
-        {
-            if (point.opacity > 0 && std::abs(point.x - x) <= halfHeight * aspect + 32 &&
-                std::abs(point.y - y) <= halfHeight + 32)
-                visible.push_back(point);
-        }
-        if (visible.size() > kMaxDots)
-        {
-            const auto distance = [x, y](const maptools::Point& p) {
-                return (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
-            };
-            std::nth_element(visible.begin(), visible.begin() + kMaxDots, visible.end(),
-                [&](const auto& a, const auto& b) { return distance(a) < distance(b); });
-            visible.resize(kMaxDots);
-        }
+        visible.Select(points, x, y, z, aspect);
         if (*logPath && now >= nextLog)
         {
-            char message[160];
+            char message[192];
             sprintf_s(message, "Map camera (%.1f, %.1f, %.1f). Showing %zu of %zu remaining points.",
-                x, y, z, visible.size(), points.size());
+                x, y, z, visible.points.size(), points.size());
             Log(message);
+            if (previous.distanceSquared > visible.tolerance * visible.tolerance)
+            {
+                sprintf_s(message, "No settlement matched. Closest PDA icon (%.1f, %.1f), catalog center (%.1f, %.1f).",
+                    previous.iconX, previous.iconY, previous.centerX, previous.centerY);
+                Log(message);
+            }
             nextLog = now + 2000;
         }
     }
@@ -110,25 +98,44 @@ int __cdecl GetMapPoint(void* state)
 {
     const auto read = reinterpret_cast<ReadNumber>(image + kReadNumber);
     const auto push = reinterpret_cast<PushNumber>(image + kPushNumber);
-    static thread_local Markers markers;
-    const float index = read(state, 2, -1.0f);
-    if (index == 0)
+    static Markers markers;
+    static std::mutex mutex;
+    const float index = read(state, 2, -2.0f);
+    if (index == 0 || index == -1)
     {
-        try
+        const float x = read(state, 3, 0);
+        const float y = read(state, 4, 0);
+        const float z = index == 0 ? read(state, 5, 0) : 0;
+        float value;
         {
-            markers.Update(read(state, 3, 0), read(state, 4, 0), read(state, 5, 0));
+            const std::lock_guard lock(mutex);
+            if (index == 0)
+            {
+                try
+                {
+                    markers.Update(x, y, z);
+                }
+                catch (...)
+                {
+                    markers.visible.points.clear();
+                    Log("Could not refresh completion points.");
+                }
+                value = static_cast<float>(markers.visible.points.size());
+            }
+            else
+                value = markers.visible.Opacity(x, y);
         }
-        catch (...)
-        {
-            markers.visible.clear();
-            Log("Could not refresh completion points.");
-        }
-        push(state, static_cast<float>(markers.visible.size()));
+        push(state, value);
         return 1;
     }
-    if (!(index >= 1 && index <= static_cast<float>(markers.visible.size())) || index != std::floor(index))
-        return 0;
-    const auto& point = markers.visible[static_cast<size_t>(index) - 1];
+    maptools::Point point{};
+    {
+        const std::lock_guard lock(mutex);
+        const auto& visible = markers.visible.points;
+        if (!(index >= 1 && index <= static_cast<float>(visible.size())) || index != std::floor(index))
+            return 0;
+        point = visible[static_cast<size_t>(index) - 1];
+    }
     push(state, point.x);
     push(state, point.y);
     push(state, std::clamp(point.opacity, 0.0f, 1.0f));
@@ -136,12 +143,29 @@ int __cdecl GetMapPoint(void* state)
     return 4;
 }
 
+int __cdecl GetMapDelta(void* state)
+{
+    static maptools::MapClock clock;
+    static std::mutex mutex;
+    float delta;
+    {
+        const std::lock_guard lock(mutex);
+        LARGE_INTEGER now{}, frequency{};
+        QueryPerformanceFrequency(&frequency);
+        QueryPerformanceCounter(&now);
+        delta = clock.Step(now.QuadPart, frequency.QuadPart);
+    }
+    reinterpret_cast<PushNumber>(image + kPushNumber)(state, delta);
+    return 1;
+}
+
 void __cdecl RegisterMethods(void* state, const char* name, Method cursor)
 {
     const auto add = reinterpret_cast<Register>(image + kRegisterMethod);
     add(state, name, cursor);
     add(state, "GetMapPoint", GetMapPoint);
-    Log("Registered Game:GetMapPoint.");
+    add(state, "GetMapDelta", GetMapDelta);
+    Log("Registered Game:GetMapPoint and Game:GetMapDelta.");
 }
 
 bool SupportedGame()
