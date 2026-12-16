@@ -11,7 +11,8 @@ STOCK_MAP = "e0df4e33a78c4d22070f1b7b70983640a5dd13d2e8f835315de635c8b93d4e03"
 CLOSE_Z = -2000.0
 STOCK_CLOSE_Z = -6000.0
 DEFAULTS = {"EdgePan": True, "InvertWheel": True, "CloserZoom": True, "FogOfWar": True,
-            "FrameRateFix": True, "CursorZoom": True, "ShrinkPlayerArrow": True}
+            "FrameRateFix": True, "CursorZoom": True}
+SHRINK_MODES = (1, 0, 2)
 
 
 class Constants:
@@ -140,25 +141,51 @@ def location_opacity(keys):
     ]
 
 
-def arrow_scale(keys, start, near):
-    # R27 holds the stock arrow scale. R18 still holds the map camera Z.
+def icon_scale(keys, start, near):
+    # R18 is the map camera Z. Keep the multiplier below the icon loop's call frames.
     load = keys.load
     return [
-        load(28, start), abc("LT", 0, 28, 18), jump(10),
-        abc("SUB", 28, 18, 28), load(29, 0.75 / (near - start)),
+        load(28, start), abc("SUB", 28, 18, 28), load(29, 0.75 / (near - start)),
         abc("MUL", 28, 28, 29), load(29, 1), abc("SUB", 28, 29, 28),
-        load(29, 0.25), abc("LT", 0, 28, 29), jump(1),
-        abc("MOVE", 28, 29), abc("MUL", 27, 27, 28),
+        abc("LT", 0, 29, 28), jump(1), abc("MOVE", 28, 29),
+        load(29, 0.25), abc("LT", 0, 28, 29), jump(1), abc("MOVE", 28, 29),
+        load(29, b"icon_multiplier"), abc("SETTABLE", 2, 29, 28),
     ]
 
 
-def settlement_fade(code, keys, closer, shrink_arrow):
+def scale_icon(keys, register, scratch):
+    return [
+        keys.load(scratch, b"icon_multiplier"), abc("GETTABLE", scratch, 2, scratch),
+        abc("MUL", register, register, scratch),
+    ]
+
+
+def fixed_icons(code, keys):
+    # Some icons skip the zoom loop. Reapply their initial size before scaling.
+    if code[2029] != abc("EQ", 0, 25, 26) or code[2030] & 63 != abc("JMP", 0):
+        raise ValueError("Stock fixed icon branch changed")
+    fixed = [
+        keys.global_(25, b"type"), keys.load(26, 13), keys.load(27, 4),
+        abc("EQ", 0, 25, 26), jump(1), keys.load(27, 2.2),
+        *scale_icon(keys, 27, 28),
+        keys.load(25, b"icon"), abc("GETTABLE", 25, 2, 25), abc("GETTABLE", 25, 25, 22),
+        keys.load(26, b"scale"), abc("GETTABLE", 25, 25, 26),
+        keys.load(28, b"set"), abc("SELF", 25, 25, 28),
+        abc("MOVE", 28, 27), keys.load(29, 1), abc("CALL", 25, 5, 1),
+    ]
+    code[2029] = abc("EQ", 1, 25, 26)
+    return insert(code, 2030, [jump(len(fixed) + 1), *fixed])
+
+
+def settlement_fade(code, keys, closer, shrink):
     near = CLOSE_Z if closer else STOCK_CLOSE_Z
     start = STOCK_CLOSE_Z if closer else near - 0.2 * (near + 39800.0)
-    if shrink_arrow:
+    if shrink:
         if code[2427] != keys.load(28, b"rico") or code[2431] != abc("MOVE", 30, 27):
             raise ValueError("Stock player arrow scale changed")
-        code = insert(code, 2427, arrow_scale(keys, start, near))
+        code = insert(code, 2427, scale_icon(keys, 27, 28))
+    if shrink == 2:
+        code = insert(code, 2269, scale_icon(keys, 23, 24))
     # R21 is free between the clouds update and the end of the icon loop.
     opacity = [
         keys.load(21, near),
@@ -172,9 +199,14 @@ def settlement_fade(code, keys, closer, shrink_arrow):
     if code[2117] != abc("LT", 0, 25, 250 + keys.index(14.0)):
         raise ValueError("Stock settlement filter changed")
     code = insert(code, 2130, location_opacity(keys), enter=True)
+    if shrink:
+        opacity += icon_scale(keys, start, near)
+    if shrink == 2:
+        code = fixed_icons(code, keys)
+        opacity += [abc("MUL", 19, 19, 28), abc("MUL", 20, 20, 28)]
     # Refresh the visible targets before scoring their location icons.
     import completion_dots
-    code = completion_dots.update(code, keys)
+    code = completion_dots.update(code, keys, scale_icon(keys, 37, 38) if shrink == 2 else ())
     return insert(code, 2021, opacity)
 
 
@@ -240,7 +272,7 @@ def map_controls(root, settings):
     keys = Constants(update)
     code = update.code.copy()
     closer = settings["CloserZoom"] or settings["FogOfWar"]
-    code = settlement_fade(code, keys, closer, settings["ShrinkPlayerArrow"])
+    code = settlement_fade(code, keys, closer, settings["ShrinkIcons"])
     if closer:
         # The update compares the proposed camera Z, then reloads the limit on overshoot.
         for pc, register in ((635, 23), (638, 22)):
@@ -297,6 +329,8 @@ def main():
     settings = {}
     for name, default in DEFAULTS.items():
         settings[name] = ini.getboolean("Map", name, fallback=default)
+    mode = ini.getint("Map", "ShrinkIcons", fallback=1)
+    settings["ShrinkIcons"] = mode if mode in SHRINK_MODES else 1
     data = build(args.game, args.source, settings)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("xb") as output:

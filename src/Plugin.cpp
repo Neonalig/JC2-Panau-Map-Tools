@@ -55,6 +55,7 @@ struct Markers
 {
     std::vector<maptools::Point> points;
     maptools::VisibleMarkers visible;
+    unsigned liveCompleted{};
     ULONGLONG nextQuery{};
     ULONGLONG nextLog{};
 
@@ -68,7 +69,7 @@ struct Markers
         const auto now = GetTickCount64();
         if (now >= nextQuery)
         {
-            points = maptools::Remaining();
+            points = maptools::Remaining(liveCompleted);
             for (auto& point : points)
                 point.Center();
             nextQuery = now + 500;
@@ -81,8 +82,11 @@ struct Markers
         if (*logPath && now >= nextLog)
         {
             char message[192];
-            sprintf_s(message, "Map camera (%.1f, %.1f, %.1f). Showing %zu of %zu remaining points.",
-                x, y, z, visible.points.size(), points.size());
+            const size_t cyan = std::count_if(visible.points.begin(), visible.points.end(),
+                [](const auto& point) { return point.resource; });
+            sprintf_s(message, "Map camera (%.1f, %.1f, %.1f). Showing %zu cyan and %zu red of %zu remaining points. "
+                "Live objects excluded %u completed targets.", x, y, z, cyan, visible.points.size() - cyan,
+                points.size(), liveCompleted);
             Log(message);
             if (previous.distanceSquared > visible.tolerance * visible.tolerance)
             {

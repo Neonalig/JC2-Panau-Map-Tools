@@ -6,7 +6,7 @@ from pda_bundle import abc, abx, BIAS, insert, jump
 POOL_SIZE = 128
 POOL = b"completion_dots"
 METHOD = b"GetMapPoint"
-TINTS = b"completion_tints"
+RED = b"destructible_tint"
 
 
 def loop(register, body):
@@ -30,24 +30,26 @@ def setup(code, keys):
         load(20, b"positionU"), load(21, 0), abc("SETTABLE", 19, 20, 21),
         load(20, b"positionV"), load(21, 6), abc("SETTABLE", 19, 20, 21),
     ]
-    # GetMapPoint returns 0 for destructibles and 1 for collectibles.
-    tints = [abc("NEWTABLE", 14), load(15, TINTS), abc("SETTABLE", 2, 15, 14)]
-    for resource, channel in enumerate((0, 255)):
-        tints += [
-            keys.global_(15, b"Color"), load(17, b"new"), abc("SELF", 15, 15, 17),
-            load(17, 255), load(18, channel), load(19, channel), abc("CALL", 15, 5, 2),
-            load(16, resource), abc("SETTABLE", 14, 16, 15),
-        ]
+    tint = [
+        load(19, b"material"), abc("GETTABLE", 19, 18, 19),
+        load(20, b"diffuse"), load(21, RED), abc("GETTABLE", 21, 2, 21),
+        abc("SETTABLE", 19, 20, 21),
+    ]
+    # Slots 1..128 are red. The second half keeps the stock cyan material.
     pool = [
-        *tints,
+        keys.global_(15, b"Color"), load(17, b"new"), abc("SELF", 15, 15, 17),
+        load(17, 255), load(18, 0), load(19, 0), abc("CALL", 15, 5, 2),
+        load(16, RED), abc("SETTABLE", 2, 16, 15),
         abc("NEWTABLE", 14), load(15, POOL), abc("SETTABLE", 2, 15, 14),
         load(15, 0), load(16, POOL_SIZE), load(17, 1),
+        *loop(15, clone + tint),
+        load(15, POOL_SIZE), load(16, POOL_SIZE * 2), load(17, 1),
         *loop(15, clone),
     ]
     return insert(code, 690, pool)
 
 
-def update(code, keys):
+def update(code, keys, scale=()):
     if code[2021] & 63 != abc("LOADK", 0):
         raise ValueError("Stock PDA icon loop changed")
     load = keys.load
@@ -60,9 +62,7 @@ def update(code, keys):
     draw = [
         abc("MOVE", 31, 23), abc("MOVE", 32, 22), abc("MOVE", 33, 27),
         abc("CALL", 31, 3, 5),
-        load(35, b"material"), abc("GETTABLE", 35, 30, 35),
-        load(36, TINTS), abc("GETTABLE", 36, 2, 36), abc("GETTABLE", 36, 36, 34),
-        load(37, b"diffuse"), abc("SETTABLE", 35, 37, 36),
+        abc("MUL", 35, 34, 28), abc("ADD", 35, 35, 27), abc("GETTABLE", 30, 24, 35),
         load(35, b"active"), abc("LOADBOOL", 36, 1), abc("SETTABLE", 30, 35, 36),
         load(35, b"opacity"), abc("MUL", 36, 25, 33), abc("SETTABLE", 30, 35, 36),
         load(35, b"position"), abc("GETTABLE", 35, 30, 35),
@@ -71,13 +71,13 @@ def update(code, keys):
         load(35, b"scale"), abc("GETTABLE", 35, 30, 35),
         load(37, b"set"), abc("SELF", 35, 35, 37),
         load(37, 1.7), load(38, 0.35), abc("MUL", 38, 38, 34), abc("SUB", 37, 37, 38),
-        abc("MOVE", 38, 37), load(39, 1), abc("CALL", 35, 5, 1),
+        *scale, abc("MOVE", 38, 37), load(39, 1), abc("CALL", 35, 5, 1),
     ]
-    hide = [load(31, b"active"), abc("LOADBOOL", 32, 0), abc("SETTABLE", 30, 31, 32)]
     body = [
-        abc("GETTABLE", 30, 24, 27),
-        abc("LE", 0, 27, 26), jump(len(draw) + 1),
-        *draw, jump(len(hide)), *hide,
+        load(31, b"active"), abc("LOADBOOL", 32, 0),
+        abc("GETTABLE", 30, 24, 27), abc("SETTABLE", 30, 31, 32),
+        abc("ADD", 30, 27, 28), abc("GETTABLE", 30, 24, 30), abc("SETTABLE", 30, 31, 32),
+        abc("LE", 0, 27, 26), jump(len(draw)), *draw,
     ]
     refresh = [
         load(24, POOL), abc("GETTABLE", 24, 2, 24),

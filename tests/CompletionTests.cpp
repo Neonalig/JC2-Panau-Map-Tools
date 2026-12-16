@@ -40,6 +40,39 @@ bool CheckObjects(Progress& progress)
     return ReadBits(tree, progress) && progress.bits.count(44) == 1 && progress.unset.count(45) == 1;
 }
 
+bool CheckLiveObjects()
+{
+    BYTE head[40]{}, node[40]{}, control[16]{}, object[384]{}, methods[192]{}, state[128]{};
+    Progress progress;
+    progress.reveal[1] = 1;
+    progress.liveHead = reinterpret_cast<Address>(head);
+    const auto entry = reinterpret_cast<Address>(node);
+    const auto instance = reinterpret_cast<Address>(object);
+    const auto table = reinterpret_cast<Address>(methods);
+    Put(progress.liveHead + 4, entry);
+    Put(entry + 0x10, Key{42});
+    Put(entry + 0x18, instance);
+    Put(entry + 0x1c, reinterpret_cast<Address>(control));
+    control[4] = 1;
+    Put(instance, table);
+    Put(instance + 0x24, Key{42});
+    Put(table + 0xac, 0x211d00u);
+    const std::vector<Entry> rows{{42, 1, 'B', 0, 0}, {43, 1, 'R', 0, 0}};
+    if (Filter(rows, progress).size() != 2 || !LiveCompletion(0, progress.liveHead, 42, true))
+        return false;
+    object[0x30] = 0x20;
+    const auto points = Filter(rows, progress);
+    if (points.size() != 1 || !points[0].resource || progress.liveCompleted != 1)
+        return false;
+    Put(table + 0xac, 0x415400u);
+    Put(instance + 0xe4, reinterpret_cast<Address>(state));
+    state[0x78] = 1;
+    if (!LiveCompletion(0, progress.liveHead, 42, false))
+        return false;
+    control[4] = 0;
+    return !LiveCompletion(0, progress.liveHead, 42, false);
+}
+
 bool CheckMarkerOwners()
 {
     maptools::Point point{16384, 16384, true, 0.75f, 16234, 16484};
@@ -101,13 +134,25 @@ bool CheckSettlements(Progress& progress)
 
 int main(int argc, char** argv)
 {
-    if (argc != 2 || LoadCatalog(argv[1]).size() != 5364 || !LoadCatalog("missing.csv").empty())
+    if (argc != 2 || !LoadCatalog("missing.csv").empty())
         return 1;
+    const auto catalog = LoadCatalog(argv[1]);
+    if (catalog.size() != 5364)
+        return 1;
+    unsigned pickups = 0;
+    for (const auto& row : catalog)
+    {
+        if ((row.kind == 'R') != (static_cast<DWORD>(row.key) == 0x938A3A26u))
+            return 6;
+        pickups += row.kind == 'R';
+    }
+    if (pickups != 2181)
+        return 6;
     if (Reveal(0, 4, true) != 0 || Reveal(2, 4, true) != 0 || Reveal(3, 4, true) < 0.7f ||
         Reveal(4, 4, true) != 0 || Reveal(9, 10, true) != 1 || Reveal(0, 4, false) != 1 || Reveal(4, 4, false) != 0)
         return 2;
     Progress progress;
-    if (!CheckObjects(progress) || !CheckSettlements(progress))
+    if (!CheckObjects(progress) || !CheckSettlements(progress) || !CheckLiveObjects())
         return 3;
     const auto filtered = Filter({{42, 1, 'R', 0, 0}, {43, 1, 'T', 0, 0}, {44, 1, 'B', 0, 0},
         {45, 1, 'I', 0, 0}, {99, 1, 'R', 11, 12, 80, 160}, {222, 3, 'R', 30, 80}, {777, 99, 'T', 19, 20}}, progress);

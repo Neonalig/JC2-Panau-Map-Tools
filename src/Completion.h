@@ -38,5 +38,5 @@ struct MapClock
     float Step(std::int64_t now, std::int64_t frequency);
 };
 
-std::vector<Point> Remaining() noexcept;
+std::vector<Point> Remaining(unsigned& liveCompleted) noexcept;
 }

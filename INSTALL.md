@@ -17,7 +17,7 @@ Edit `JC2PanauMapTools.ini` beside `JustCause2.exe` with the game closed. Use 1 
 EdgePan=1
 InvertWheel=1
 CursorZoom=1
-ShrinkPlayerArrow=1
+ShrinkIcons=1
 FrameRateFix=1
 CloserZoom=1
 FogOfWar=1
@@ -27,7 +27,7 @@ FogOfWar=1
 - `InvertWheel` reverses mouse wheel zoom.
 - `CursorZoom` keeps the map point under the mouse while scrolling until the map reaches an edge. Set to 0 for the original center zoom. Gamepad and right-button drag zoom stay centered.
 - `FrameRateFix` uses elapsed time for panning and held controls. Wheel ticks and mouse drag distances use a fixed 60 FPS reference. Turn off to restore original timing.
-- `ShrinkPlayerArrow` shrinks the arrow as dots appear, down to 25% of its normal size at full zoom. Set to 0 for the original size.
+- `ShrinkIcons` reduces marker size as dots appear, down to 25% at full zoom. Choose 0 for None, 1 for Player or 2 for Everything, including dots and waypoints.
 - `CloserZoom` lets you zoom in three times as far as the original map. Fog of War always enables Closer Zoom.
 - `FogOfWar` reveals remaining targets above 50% location completion. Dots reach full brightness at 85%. Zoom in to fade the location icon and see the targets at their map positions.
 - With `FogOfWar=0`, discovered settlements show remaining targets even at 0% completion. With `CloserZoom=0`, zoom through the last 20% of the original range to reveal dots.
@@ -38,7 +38,7 @@ Cyan dots mark collectibles. Red dots mark destructibles. The map shows up to 12
 
 - Check coastlines and faction borders stay aligned while panning and zooming. Drag empty space and check that waypoints remain selectable.
 - Point at an off-center road junction. Scroll in and out, then drag from the junction. Check the junction stays under the cursor until you reach a map boundary.
-- Zoom past the original limit. Check the arrow shrinks, stays visible and returns to normal when zooming out. Repeat with `ShrinkPlayerArrow=0` to check stock scaling.
+- Zoom past the original limit. Check the arrow shrinks, stays visible and returns to normal when zooming out. Repeat with `ShrinkIcons=0` for stock sizes and `ShrinkIcons=2` for icons, waypoints and dots.
 - Pan between collectibles and destructibles. Check dots stay cyan for collectibles and red for destructibles.
 - Zoom in on a settlement above 85% completion. Check the settlement icon fades out and dots appear. Collect a resource or destroy a marked target. Reopen the PDA and check that dot is gone.
 - Compare wheel ticks and hold edge pan for one second at 60 FPS and high FPS. Check an industrial site near a race. Only the site should fade.

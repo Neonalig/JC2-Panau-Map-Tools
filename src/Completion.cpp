@@ -26,6 +26,8 @@ struct Entry
 struct Progress
 {
     Keys resources, triggers, bits, unset;
+    Address base{}, liveHead{};
+    unsigned liveCompleted{};
     std::unordered_map<DWORD, float> reveal;
 };
 
@@ -98,6 +100,79 @@ bool ReadBits(Address storage, Progress& progress)
     return true;
 }
 
+// Match the bit each loaded object's save method writes. Unloaded objects use the save table.
+bool LiveBit(Address base, Address object, bool& set)
+{
+    const auto writer = Read<Address>(Read<Address>(object) + 0xac) - base;
+    switch (writer)
+    {
+    case 0x1a7650: set = (Read<BYTE>(object + 0x98) & 1) != 0; break;
+    case 0x1fa900: set = Read<BYTE>(object + 0x40) != 0; break;
+    case 0x211d00: set = (Read<BYTE>(object + 0x30) & 0x20) != 0; break;
+    case 0x2a0200: set = (Read<BYTE>(object + 0xa0) & 1) != 0; break;
+    case 0x35bdb0: set = (Read<BYTE>(object + 0x64) & 1) != 0; break;
+    case 0x3c16d0: set = (Read<BYTE>(object + 0xbc) & 1) != 0; break;
+    case 0x3c54c0: set = Read<BYTE>(object + 0x50) != 0; break;
+    case 0x41f980: set = Read<BYTE>(object + 0xd4) != 0; break;
+    case 0x4cab50: set = (Read<BYTE>(object + 0x38) & 4) != 0; break;
+    case 0x415400:
+    {
+        if (const auto state = Read<Address>(object + 0xe4))
+        {
+            set = Read<BYTE>(state + 0x78) != 0;
+            break;
+        }
+        const auto first = Read<Address>(object + 0xc8);
+        const auto end = Read<Address>(object + 0xcc);
+        if (!first || end <= first || end - first > 4096 * 8 || (end - first) % 8)
+            return false;
+        set = true;
+        for (auto slot = first; slot < end; slot += 8)
+        {
+            const auto part = Read<Address>(slot);
+            if (part && Read<float>(part + 0xe8) > 0)
+            {
+                set = false;
+                break;
+            }
+        }
+        break;
+    }
+    default: return false;
+    }
+    return true;
+}
+
+bool LiveCompletion(Address base, Address head, Key key, bool inverted)
+{
+    // The save manager indexes weak object references by unsigned 64-bit ID.
+    __try
+    {
+        if (!head)
+            return false;
+        auto node = Read<Address>(head + 4);
+        for (int depth = 0; node && node != head && depth < 64; ++depth)
+        {
+            const auto id = Read<Key>(node + 0x10);
+            if (id != key)
+            {
+                node = Read<Address>(node + (key < id ? 0 : 8));
+                continue;
+            }
+            const auto control = Read<Address>(node + 0x1c);
+            const auto object = Read<Address>(node + 0x18);
+            bool set{};
+            return control && Read<LONG>(control + 4) > 0 && object && Read<Key>(object + 0x24) == key &&
+                LiveBit(base, object, set) && set != inverted;
+        }
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return false;
+    }
+    return false;
+}
+
 float Reveal(unsigned done, unsigned total, bool fog)
 {
     if (!total || done >= total)
@@ -147,6 +222,8 @@ bool Snapshot(Address base, bool fog, Progress& progress)
     // The PDA may still be open while a save is unloaded.
     __try
     {
+        progress.base = base;
+        progress.liveHead = Read<Address>(base + 0xeaab00);
         const auto save = Read<Address>(base + 0xD8FC34);
         const auto map = Read<Address>(base + 0xD90C6C);
         const auto handler = Read<Address>(base + 0xD90498);
@@ -163,7 +240,7 @@ bool Snapshot(Address base, bool fog, Progress& progress)
     }
 }
 
-std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, const Progress& progress)
+std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress& progress)
 {
     std::vector<maptools::Point> points;
     for (const auto& row : catalog)
@@ -180,15 +257,22 @@ std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, const Pro
         case 'T': completed = &progress.triggers; break;
         default: continue;
         }
-        if (!completed->count(row.key))
-            points.push_back({row.x, row.y, row.kind == 'R', found->second, row.centerX, row.centerY});
+        if (completed->count(row.key))
+            continue;
+        if ((row.kind == 'B' || row.kind == 'I') && LiveCompletion(progress.base, progress.liveHead, row.key, row.kind == 'I'))
+        {
+            ++progress.liveCompleted;
+            continue;
+        }
+        points.push_back({row.x, row.y, row.kind == 'R', found->second, row.centerX, row.centerY});
     }
     return points;
 }
 }
 
-std::vector<maptools::Point> maptools::Remaining() noexcept
+std::vector<maptools::Point> maptools::Remaining(unsigned& liveCompleted) noexcept
 {
+    liveCompleted = 0;
     try
     {
         wchar_t path[MAX_PATH];
@@ -202,7 +286,9 @@ std::vector<maptools::Point> maptools::Remaining() noexcept
         Progress progress;
         if (catalog.empty() || !Snapshot(reinterpret_cast<Address>(GetModuleHandleW(nullptr)), fog, progress))
             return {};
-        return Filter(catalog, progress);
+        auto points = Filter(catalog, progress);
+        liveCompleted = progress.liveCompleted;
+        return points;
     }
     catch (...)
     {
