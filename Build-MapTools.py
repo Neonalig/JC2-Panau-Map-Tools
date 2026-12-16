@@ -11,7 +11,7 @@ STOCK_MAP = "e0df4e33a78c4d22070f1b7b70983640a5dd13d2e8f835315de635c8b93d4e03"
 CLOSE_Z = -3400.0
 STOCK_CLOSE_Z = -6000.0
 DEFAULTS = {"EdgePan": True, "InvertWheel": True, "CloserZoom": True, "FogOfWar": True,
-            "FrameRateFix": True}
+            "FrameRateFix": True, "CursorZoom": True}
 
 
 class Constants:
@@ -42,7 +42,7 @@ def mouse_controls(root):
     return [(proto, [], insert(proto.code, 314, extra), 32)]
 
 
-def edge_pan(keys):
+def edge_pan(keys, cursor_zoom):
     code = []
     exit_jumps = []
 
@@ -53,6 +53,9 @@ def edge_pan(keys):
 
     for name in (b"g_pc_gamepad", b"g_grab_map", b"g_grab_zoom_map"):
         skip_when(name)
+
+    if cursor_zoom:
+        code += [keys.load(18, 0), abc("EQ", 0, 17, 18), jump(0)]
 
     code += [
         # SELF writes the receiver into A+1. Keep the method key outside both outputs.
@@ -187,6 +190,32 @@ def mouse_zoom(keys, settings):
     ]
 
 
+def cursor_zoom(keys):
+    # R23/R24 include the native aspect correction. The stock drag hit test adds
+    # cursor * 64 * (-Z) / 39800 to the map center. Cancel only the change in that offset.
+    code = [keys.load(28, 0), abc("EQ", 1, 17, 28), jump(0), abc("LOADBOOL", 29, 1)]
+    for name in (b"g_pc_gamepad", b"g_grab_map", b"g_grab_zoom_map"):
+        code += [keys.global_(28, name), abc("EQ", 1, 28, 29), jump(0)]
+    code += [
+        keys.load(28, b"map_cam"), abc("GETTABLE", 28, 2, 28),
+        keys.load(29, b"position"), abc("GETTABLE", 28, 28, 29),
+        keys.load(29, b"z"), abc("GETTABLE", 28, 28, 29),
+        abc("EQ", 1, 22, 28), jump(0),
+        abc("SUB", 28, 22, 28),
+        keys.load(29, 64 / 39800), abc("MUL", 28, 28, 29),
+        keys.load(30, -16384), keys.load(31, 16384),
+    ]
+    # Clamp before old_tests_x/y are recorded so a follow-up drag starts at the visible point.
+    for center, cursor, name in ((4, 23, b"marker_world_pos_x"), (5, 24, b"marker_world_pos_y")):
+        code += [
+            abc("MUL", 29, cursor, 28), abc("ADD", center, center, 29),
+            abc("LT", 0, center, 30), jump(1), abc("MOVE", center, 30),
+            abc("LT", 0, 31, center), jump(1), abc("MOVE", center, 31),
+            abx("SETGLOBAL", center, keys.index(name)),
+        ]
+    return [jump(len(code) - pc - 1) if word == jump(0) else word for pc, word in enumerate(code)]
+
+
 def map_controls(root, settings):
     import completion_dots
 
@@ -203,11 +232,15 @@ def map_controls(root, settings):
                 raise ValueError("Stock map zoom clamp changed")
             code[pc] = keys.load(register, CLOSE_Z)
 
+    if settings["CursorZoom"]:
+        if code[684] != abc("DIV", 28, 23, 250 + keys.index(0.015625)):
+            raise ValueError("Stock map cursor projection changed")
+        code = insert(code, 684, cursor_zoom(keys), enter=True)
     if code[632] != abc("MUL", 23, 17, 3):
         raise ValueError("Stock zoom timing changed")
     code = insert(code, 633, mouse_zoom(keys, settings))
     if settings["EdgePan"]:
-        code = insert(code, 584, edge_pan(keys), enter=True)
+        code = insert(code, 584, edge_pan(keys, settings["CursorZoom"]), enter=True)
     if settings["FrameRateFix"]:
         if code[2] != keys.global_(3, b"pda_time_diff"):
             raise ValueError("Stock PDA timing changed")

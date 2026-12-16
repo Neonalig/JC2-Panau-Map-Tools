@@ -27,6 +27,8 @@ def execute(code, registers, game, keys):
             r[a] = keys[bx]
         elif op == "GETGLOBAL":
             r[a] = game if keys[bx] == b"Game" else game[keys[bx]]
+        elif op == "SETGLOBAL":
+            game[keys[bx]] = r[a]
         elif op == "UNM":
             r[a] = -r[b]
         elif op == "LOADBOOL":
@@ -46,7 +48,7 @@ def execute(code, registers, game, keys):
             result = r[a](*r[a + 1:a + b])
             assert len(result) == c - 1
             r[a:] = list(result) + [None] * (len(r) - a - len(result))
-        elif op in ("EQ", "LE"):
+        elif op in ("EQ", "LE", "LT"):
             if getattr(operator, op.lower())(r[b], r[c]) != bool(a):
                 pc += 1
         elif op == "JMP":
@@ -56,7 +58,7 @@ def execute(code, registers, game, keys):
             if r[a] <= r[a + 1]:
                 pc += bx - BIAS
         else:
-            r[a] = {"SUB": operator.sub, "MUL": operator.mul}[op](r[b], r[c])
+            r[a] = {"SUB": operator.sub, "MUL": operator.mul, "ADD": operator.add, "DIV": operator.truediv}[op](r[b], r[c])
     assert pc == len(code)
 
 
@@ -146,4 +148,45 @@ for fps in (30, 60, 144, 240):
                     {"FrameRateFix": fix, "InvertWheel": invert})
                 sign = -1 if invert and not (pad or drag) else 1
                 assert r[23] == sign / (60 if fix and not pad else fps)
-print("PASS: dot placement, location opacity, timing, wheel direction and native fallback.")
+
+
+def cursor_step(center, cursor, before, after, axis=1, blocked=None):
+    game = {name: name == blocked for name in (b"g_pc_gamepad", b"g_grab_map", b"g_grab_zoom_map")}
+    game[b"marker_world_pos_x"], game[b"marker_world_pos_y"] = center
+    r = [None] * 54
+    r[2] = {b"map_cam": {b"position": {b"z": before}}}
+    r[4], r[5] = center
+    r[17], r[22] = axis, after
+    r[23], r[24], r[25] = *cursor, -39800 / after
+    run("cursor_zoom", r, game)
+    assert r[22:26] == [after, *cursor, -39800 / after]
+    assert r[4:6] == [game[b"marker_world_pos_x"], game[b"marker_world_pos_y"]]
+    return tuple(r[4:6])
+
+
+def stock_hit(center, cursor, z):
+    return tuple(c + p / 0.015625 / (-39800 / z) for c, p in zip(center, cursor))
+
+
+center = (600, -1250)
+for aspect in (4 / 3, 16 / 9, 21 / 9, 32 / 9):
+    cursor = (60 * aspect, -250)
+    for before, after in ((-39800, -3400), (-3400, -6000), (-6000, -6000)):
+        moved = cursor_step(center, cursor, before, after)
+        old_hit = stock_hit(center, cursor, before)
+        new_hit = stock_hit(moved, cursor, after)
+        assert all(abs(a - b) < 1e-6 for a, b in zip(old_hit, new_hit))
+        restored = cursor_step(moved, cursor, after, before, -1)
+        assert all(abs(a - b) < 1e-6 for a, b in zip(center, restored))
+    for blocked in (b"g_pc_gamepad", b"g_grab_map", b"g_grab_zoom_map"):
+        assert cursor_step(center, cursor, -8000, -3400, blocked=blocked) == center
+    assert cursor_step(center, cursor, -8000, -3400, axis=0) == center
+assert cursor_step((16000, -16000), (100, -200), -9000, -3400) == (16384, -16384)
+assert cursor_step(center, (0, 0), -9000, -3400) == center
+
+# Edge panning must not displace the anchor during a wheel tick.
+r = [None] * 54
+r[14], r[15], r[17] = 0, 0, 1
+run("edge_pan", r, {b"g_pc_gamepad": False, b"g_grab_map": False, b"g_grab_zoom_map": False}, True)
+assert r[14:16] == [0, 0]
+print("PASS: dots, location opacity, timing, wheel direction, cursor anchoring and native fallback.")

@@ -16,6 +16,7 @@ Edit `JC2PanauMapTools.ini` beside `JustCause2.exe` with the game closed. Use 1 
 [Map]
 EdgePan=1
 InvertWheel=1
+CursorZoom=1
 FrameRateFix=1
 CloserZoom=1
 FogOfWar=1
@@ -23,6 +24,7 @@ FogOfWar=1
 
 - `EdgePan` pans near the screen edges.
 - `InvertWheel` reverses mouse wheel zoom.
+- `CursorZoom` keeps the map point under the mouse while scrolling until the map reaches an edge. Set to 0 for the original center zoom. Gamepad and right-button drag zoom stay centered.
 - `FrameRateFix` uses elapsed time for panning and held controls. Wheel ticks and mouse drag distances use a fixed 60 FPS reference. Turn off to restore original timing.
 - `CloserZoom` extends the zoom range. Fog of War always enables Closer Zoom.
 - `FogOfWar` reveals remaining targets above 50% location completion. Dots reach full brightness at 85%. Zoom in to fade the location icon and see the targets at their map positions.
@@ -33,8 +35,9 @@ The map shows up to 128 nearby dots at once. Only locations with visible targets
 ## Preview Test
 
 - Check coastlines and faction borders stay aligned while panning and zooming. Drag empty space and check that waypoints remain selectable.
+- Point at an off-center road junction. Scroll in and out, then drag from the junction. Check the junction stays under the cursor until you reach a map boundary.
 - Zoom in on a settlement above 85% completion. Check the settlement icon fades out and dots appear. Collect a resource or destroy a marked target. Reopen the PDA and check that dot is gone.
 - Compare wheel ticks and hold edge pan for one second at 60 FPS and high FPS. Check an industrial site near a race. Only the site should fade.
 - Compare a settlement below 50% with one at 100%. Both settlement icons should remain visible at maximum zoom.
 - Repeat on the beacon drop map. Check the Black Market opens.
-- Exit JC2. Set `CloserZoom=0`, `InvertWheel=0`, `FrameRateFix=0` and `FogOfWar=0`. Restart and check the original zoom limit, original zoom timing and direction and dots at a discovered settlement with 0% completion.
+- Exit JC2. Set `CursorZoom=0`, `CloserZoom=0`, `InvertWheel=0`, `FrameRateFix=0` and `FogOfWar=0`. Restart and check centered zoom, the original zoom limit, timing and direction, and dots at a discovered settlement with 0% completion.
