@@ -1,0 +1,49 @@
+"""Join the JC2MapViewer settlement and object tables for the Steam PDA."""
+
+from pathlib import Path
+import struct
+import sys
+from xml.etree import ElementTree
+
+
+def stronghold_key(name):
+    # JC2 uses Jenkins lookup3. The nine stronghold names fit in one block.
+    raw = name.encode("ascii")
+    mask = 0xffffffff
+    values = [((0xdeadbeef + len(raw)) + word) & mask
+              for word in struct.unpack("<III", raw.ljust(12, b"\0"))]
+    for slot, bits in zip((2, 0, 1, 2, 0, 1, 2), (14, 11, 25, 16, 4, 14, 24)):
+        prev = values[slot - 1]
+        values[slot] = ((values[slot] ^ prev) - ((prev << bits) | (prev >> (32 - bits)))) & mask
+    return values[2]
+
+
+def items(node, oid=None):
+    oid = node.get("oid", oid)
+    if node.tag == "item":
+        yield int(oid, 16), node.attrib
+    for child in node:
+        yield from items(child, oid)
+
+
+def catalog(source):
+    table = ElementTree.parse(source / "Settlements.xml")
+    ids = {s.get("id"): int(s.get("index")) if "index" in s.attrib else stronghold_key(s.get("name"))
+           for s in table.findall("settlement")}
+    owners = {int(i.get("iid"), 16): ids[s.get("id")] for s in table.findall("settlementitems") for i in s}
+    rows = []
+    for source_name, kind in (("ResourceItemHandler", "R"), ("SaveBitStorage", "B"), ("TriggerSaveHandler", "T")):
+        tree = ElementTree.parse(source / (source_name + ".xml"))
+        for oid, item in items(tree.getroot()):
+            iid = int(item["iid"], 16)
+            if iid not in owners:
+                continue
+            state = "I" if item.get("set") in ("true", "1") else kind
+            rows.append(f"{iid:08X}{oid:08X},{owners.pop(iid):08X},{state},{item['x']},{item['y']}\n")
+    if owners or len(rows) != 5364 or len(set(ids.values())) != 369:
+        raise ValueError("Incomplete settlement catalog")
+    return "".join(sorted(rows))
+
+
+if __name__ == "__main__":
+    Path(sys.argv[1]).write_text(catalog(Path(__file__).parent / "JC2MapViewer"), encoding="ascii", newline="\n")

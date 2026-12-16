@@ -9,7 +9,10 @@ from pda_bundle import abc, abx, insert, jump, patch_bundle, patch_script, read_
 STOCK_MOUSE = "d0e68f2189b98bcd74f1c54452020e9d3a3eb9a5d5ae6fd576fc12a4e6db4958"
 STOCK_MAP = "e0df4e33a78c4d22070f1b7b70983640a5dd13d2e8f835315de635c8b93d4e03"
 CLOSE_Z = -3400.0
-DEFAULTS = {"EdgePan": True, "InvertWheel": False, "CloserZoom": True, "FogOfWar": True}
+STOCK_CLOSE_Z = -6000.0
+ZOOM_SENSITIVITIES = (25, 50, 100, 200, 400)
+DEFAULTS = {"EdgePan": True, "InvertWheel": False, "CloserZoom": True, "FogOfWar": True,
+            "ZoomSensitivity": 200}
 
 
 class Constants:
@@ -95,6 +98,20 @@ def edge_pan(keys):
     return code
 
 
+def smoothstep(keys, value, scratch):
+    def rk(number):
+        return 250 + keys.original.index(number)
+
+    return [
+        abc("LT", 0, value, rk(0.0)), jump(1), keys.load(value, 0.0),
+        abc("LT", 0, rk(1.0), value), jump(1), keys.load(value, 1.0),
+        abc("MUL", scratch, value, rk(2.0)),
+        abc("SUB", scratch, rk(3.0), scratch),
+        abc("MUL", value, value, value),
+        abc("MUL", value, value, scratch),
+    ]
+
+
 def icon_fade(keys):
     def rk(value):
         return 250 + keys.original.index(value)
@@ -111,13 +128,7 @@ def icon_fade(keys):
         abc("SUB", 19, 19, 20),
         keys.load(20, 0.35),
         abc("DIV", 19, 19, 20),
-        abc("LT", 0, 19, rk(0.0)), jump(1), keys.load(19, 0.0),
-        abc("LT", 0, rk(1.0), 19), jump(1), keys.load(19, 1.0),
-        # smoothstep(t) = t*t*(3-2*t)
-        abc("MUL", 20, 19, rk(2.0)),
-        abc("SUB", 20, rk(3.0), 20),
-        abc("MUL", 19, 19, 19),
-        abc("MUL", 19, 19, 20),
+        *smoothstep(keys, 19, 20),
         abc("MUL", 19, 19, rk(100.0)),
         abc("GETTABLE", 20, 2, rk(b"icon_parenten")),
         abc("SETTABLE", 20, rk(b"opacity"), 19),
@@ -128,49 +139,133 @@ def icon_fade(keys):
     ] + fade
 
 
+REVEAL = b"panau_reveal"
+
+
+def settlement_progress(reset, fog):
+    keys = Constants(reset)
+
+    def rk(value):
+        return 250 + keys.index(value)
+
+    # Cache once per PDA reset. R29 holds the discovered legend ID and R17 the icon index.
+    reveal = [
+        keys.global_(32, b"Game"),
+        abc("SELF", 32, 32, rk(b"GetSettlementPDAName")),
+        abc("SUB", 34, 17, rk(1.0)),
+        abc("CALL", 32, 3, 3),
+    ]
+    amount = [keys.load(33, 1.0)]
+    if fog:
+        amount = [
+            abc("SUB", 33, 33, rk(50.0)),
+            abc("DIV", 33, 33, rk(35.0)),
+            *smoothstep(keys, 33, 34),
+        ]
+    reveal += [
+        abc("LT", 0, 33, rk(100.0)), jump(len(amount) + 1),
+        *amount,
+        abc("SETTABLE", 31, 17, 33),
+    ]
+    code = insert(reset.code, 531, [
+        abc("GETTABLE", 31, 1, rk(REVEAL)),
+        abc("SETTABLE", 31, 17, rk(0.0)),
+        abc("LT", 0, rk(4.0), 29), jump(len(reveal) + 2),
+        abc("LT", 0, 29, rk(14.0)), jump(len(reveal)),
+        *reveal,
+    ], enter=True)
+    code = insert(code, 249, [
+        abc("NEWTABLE", 5),
+        abc("SETTABLE", 1, rk(REVEAL), 5),
+    ], enter=True)
+    return reset, keys.additions, code, 37
+
+
+def settlement_fade(code, keys, closer):
+    near = CLOSE_Z if closer else STOCK_CLOSE_Z
+    start = STOCK_CLOSE_Z if closer else near - 0.2 * (near + 39800.0)
+    # R21 is free between the clouds update and the end of the icon loop.
+    opacity = [
+        keys.load(21, near),
+        abc("SUB", 21, 21, 18),
+        keys.load(22, near - start),
+        abc("DIV", 21, 21, 22),
+        *smoothstep(keys, 21, 22),
+        abc("MUL", 21, 21, 250 + keys.index(99.0)),
+    ]
+    # The stock settlement branch covers legend IDs 5 to 13. Dot markers use ID 14.
+    if code[2117] != abc("LT", 0, 25, 250 + keys.index(14.0)):
+        raise ValueError("Stock settlement filter changed")
+    code = insert(code, 2130, [
+        abc("GETTABLE", 25, 2, 250 + keys.index(b"icon")),
+        abc("GETTABLE", 25, 25, 22),
+        keys.load(26, REVEAL),
+        abc("GETTABLE", 26, 1, 26),
+        abc("GETTABLE", 26, 26, 22),
+        abc("SUB", 27, 250 + keys.index(99.0), 21),
+        abc("MUL", 26, 26, 27),
+        abc("SUB", 26, 250 + keys.index(99.0), 26),
+        abc("SETTABLE", 25, 250 + keys.index(b"opacity"), 26),
+    ], enter=True)
+    return insert(code, 2021, opacity)
+
+
+def wheel_zoom(keys, settings):
+    sensitivity = settings["ZoomSensitivity"]
+    if sensitivity not in ZOOM_SENSITIVITIES:
+        raise ValueError(f"ZoomSensitivity must be one of {ZOOM_SENSITIVITIES}")
+    # A wheel tick uses a fixed 60 Hz step. Continuous inputs keep the frame delta in R23.
+    step = sensitivity / 100 / 60
+    return [
+        abc("LOADBOOL", 25, 1),
+        keys.global_(24, b"g_pc_gamepad"),
+        abc("EQ", 1, 24, 25),
+        jump(5),
+        keys.global_(24, b"g_grab_zoom_map"),
+        abc("EQ", 1, 24, 25),
+        jump(2),
+        keys.load(24, -step if settings["InvertWheel"] else step),
+        abc("MUL", 23, 17, 24),
+    ]
+
+
 def map_controls(root, settings):
-    setup, update = root.children[1], root.children[4]
-    changes = []
+    import completion_dots
+
+    setup, update, reset = root.children[1], root.children[4], root.children[5]
+    changes = [settlement_progress(reset, settings["FogOfWar"])]
     keys = Constants(update)
     code = update.code.copy()
+    closer = settings["CloserZoom"] or settings["FogOfWar"]
+    code = completion_dots.update(code, keys)
+    code = settlement_fade(code, keys, closer)
     if settings["FogOfWar"]:
         if code[2001] != abc("GETTABLE", 18, 18, 250 + keys.index(b"z")):
             raise ValueError("Stock map camera changed")
         code = insert(code, 2002, icon_fade(keys))
 
-    if settings["CloserZoom"]:
+    if closer:
         # The update compares the proposed camera Z, then reloads the limit on overshoot.
         for pc, register in ((635, 23), (638, 22)):
             if code[pc] != abc("GETTABLE", register, 1, 250 + keys.index(b"zoom_in_max")):
                 raise ValueError("Stock map zoom clamp changed")
             code[pc] = keys.load(register, CLOSE_Z)
 
-    if settings["InvertWheel"]:
-        # R17 is final after gamepad polling and right-button drag zoom.
-        invert = [
-            abc("LOADBOOL", 24, 1),
-            keys.global_(23, b"g_pc_gamepad"),
-            abc("EQ", 1, 23, 24),
-            jump(4),
-            keys.global_(23, b"g_grab_zoom_map"),
-            abc("EQ", 1, 23, 24),
-            jump(1),
-            abc("UNM", 17, 17),
-        ]
-        code = insert(code, 620, invert, enter=True)
+    if code[632] != abc("MUL", 23, 17, 3):
+        raise ValueError("Stock zoom timing changed")
+    code = insert(code, 633, wheel_zoom(keys, settings))
     if settings["EdgePan"]:
         code = insert(code, 584, edge_pan(keys), enter=True)
-    if code != update.code:
-        changes.append((update, keys.additions, code, 54))
+    changes.append((update, keys.additions, code, 54))
 
-    if settings["CloserZoom"]:
-        keys = Constants(setup)
-        code = setup.code.copy()
-        if code[45] != abc("SETTABLE", 1, 250 + keys.index(b"zoom_in_max"), 250 + keys.index(-6000.0)):
+    keys = Constants(setup)
+    code = completion_dots.setup(setup.code.copy(), keys)
+    if closer:
+        if code[45] != abc("SETTABLE", 1, 250 + keys.index(b"zoom_in_max"), 250 + keys.index(STOCK_CLOSE_Z)):
             raise ValueError("Stock map zoom limit changed")
         code[45] = abc("SETTABLE", 1, 250 + keys.index(b"zoom_in_max"), 3)
         code = insert(code, 45, [keys.load(3, CLOSE_Z)])
-        changes.append((setup, keys.additions, code, 39))
+    changes.append((setup, keys.additions, code, 39))
     return changes
 
 
@@ -194,7 +289,10 @@ def main():
     ini = ConfigParser()
     with args.ini.open(encoding="utf-8-sig") as config:
         ini.read_file(config)
-    settings = {name: ini.getboolean("Map", name, fallback=default) for name, default in DEFAULTS.items()}
+    settings = {}
+    for name, default in DEFAULTS.items():
+        read = ini.getboolean if isinstance(default, bool) else ini.getint
+        settings[name] = read("Map", name, fallback=default)
     data = build(args.game, args.source, settings)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("xb") as output:

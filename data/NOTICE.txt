@@ -1,0 +1,11 @@
+Settlement data from JC2MapViewer 0.3.6
+Copyright 2010 DerPlaya78 and contributors
+GNU Lesser General Public License 2.1 or later. See License.txt.
+
+https://github.com/KarboniteKream/JC2MapViewer/tree/2829f03820fef5a613d9edb61419704f4c6d75a6/JC2Save
+
+On 2026-12-16, JC2 Modding joined the settlement and saved object tables
+and retained the 5,364 entries associated with settlements. settlements.csv
+is editable text. Each row contains the instance and object IDs together
+in hex, the settlement index or stronghold hash in hex, the object type
+(R resource, B save bit, I inverted save bit, T trigger), and map X and Y.

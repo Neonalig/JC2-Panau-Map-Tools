@@ -2,6 +2,24 @@
 
 ![Panau Map Tools](artwork/cover.png)
 
-Pan at the screen edges and drag empty space on the PDA and beacon drop maps. Zoom closer, reverse mouse wheel zoom or turn off the icon fade in the installer or INI.
+Pan at the screen edges and drag empty space on the PDA and beacon drop maps. Zoom in to find remaining settlement resources and destruction targets. Set the zoom limit, wheel sensitivity and Fog of War in Vortex or the INI.
 
 [Install and test](INSTALL.md)
+
+## Build
+
+Use Python 3.10 or later, PowerShell 7.4 or later, CMake and Visual Studio with Win32 C++ support. Keep Asset Composition and Vortex Extension beside this project.
+
+```powershell
+& "../Vortex Extension/build-fomods.ps1" -Project "Panau Map Tools" -Configuration Release -GamePath "<game folder>"
+```
+
+For a loose PDA bundle, edit `PanauMapTools.ini` or pass `--ini "<settings file>"`. Use `--source "<existing pda.blz>"` to compose with a modified PDA. Completion dots also require the ASI and catalog.
+
+```powershell
+python Build-MapTools.py "<game folder>" build/dropzone/PanauMapTools/gui/pda.blz
+```
+
+## Settlement data
+
+CMake generates `settlements.csv` from [JC2MapViewer](https://github.com/KarboniteKream/JC2MapViewer/tree/2829f03820fef5a613d9edb61419704f4c6d75a6/JC2Save) data in `data/JC2MapViewer`. Run `python data/catalog.py build/settlements.csv` to regenerate separately. The XML files and derived catalog use the [LGPL 2.1](data/JC2MapViewer/License.txt). See [data credits](data/NOTICE.txt).
