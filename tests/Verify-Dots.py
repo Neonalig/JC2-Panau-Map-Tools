@@ -10,7 +10,8 @@ sys.path.insert(0, str(root))
 import completion_dots as dots
 from pda_bundle import BIAS, OPCODES, abc
 
-Constants = runpy.run_path(str(root / "Build-MapTools.py"))["Constants"]
+tools = runpy.run_path(str(root / "Build-MapTools.py"))
+Constants = tools["Constants"]
 
 
 def execute(code, registers, game, keys):
@@ -25,8 +26,9 @@ def execute(code, registers, game, keys):
         if op == "LOADK":
             r[a] = keys[bx]
         elif op == "GETGLOBAL":
-            assert keys[bx] == b"Game"
-            r[a] = game
+            r[a] = game if keys[bx] == b"Game" else game[keys[bx]]
+        elif op == "UNM":
+            r[a] = -r[b]
         elif op == "LOADBOOL":
             r[a] = bool(b)
         elif op == "NEWTABLE":
@@ -71,13 +73,13 @@ def clone(mesh, active, parent, owner):
 
 def fragment(patch, pc):
     keys = Constants(type("Proto", (), {"constants": []}))
-    original = [abc("MOVE", 0)] * pc
-    original[687 if pc == 690 else 2211] = abc("FORLOOP", 0)
-    return patch(original, keys)[pc:], keys.additions
+    original = [abc("MOVE", 0)] * (pc + 1)
+    original[687 if pc == 690 else 2021] = abc("FORLOOP" if pc == 690 else "LOADK", 0)
+    return patch(original, keys)[pc:-1], keys.additions
 
 
 setup, setup_keys = fragment(dots.setup, 690)
-update, update_keys = fragment(dots.update, 2212)
+update, update_keys = fragment(dots.update, 2021)
 objects = {}
 initial = [None] * 39
 initial[2] = objects
@@ -106,4 +108,42 @@ for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 20), (0,
             assert dot[b"position"]["xyz"] == (index, -index, -54)
             assert dot[b"material"][b"pda_icons_dif"] == {b"positionU": 0, b"positionV": 6}
 execute(update, r, {}, update_keys)
-print("PASS: pooling, per-point opacity, placement, unused slots and missing native method.")
+def run(name, r, game, *args):
+    keys = Constants(type("Proto", (), {"constants": []}))
+    execute(tools[name](keys, *args), r, game, keys.additions)
+
+
+def location(game, index, x, y):
+    assert index == -1 and y == 220
+    return [0.75 if x == 100 else 0]
+
+
+for alpha in (0, 49, 99):
+    for method in ({}, {dots.METHOD: location}):
+        r = [None] * 54
+        r[1] = {b"icon_coord_x": {1: 100, 2: 200}, b"icon_coord_y": {1: 220, 2: 220}}
+        r[2] = {b"icon": {1: {}, 2: {}}, b"icon_parenten": {b"opacity": 100}}
+        r[21] = alpha
+        for icon in (1, 2):
+            r[22] = icon
+            run("location_opacity", r, method)
+            reveal = 0.75 if icon == 1 and method else 0
+            assert r[2][b"icon"][icon][b"opacity"] == 99 - reveal * (99 - alpha)
+            assert r[2][b"icon_parenten"][b"opacity"] == 100
+
+for fps in (30, 60, 144, 240):
+    r = [None] * 54
+    r[3] = 0.01
+    run("frame_delta", r, {})
+    assert r[3] == 0.01
+    run("frame_delta", r, {b"GetMapDelta": lambda game: [1 / fps]})
+    assert abs(r[3] * fps - 1) < 1e-6
+    for fix in (False, True):
+        for invert in (False, True):
+            for pad, drag in ((True, False), (False, False), (False, True)):
+                r[17], r[23] = 1, 1 / fps
+                run("mouse_zoom", r, {b"g_pc_gamepad": pad, b"g_grab_zoom_map": drag},
+                    {"FrameRateFix": fix, "InvertWheel": invert})
+                sign = -1 if invert and not (pad or drag) else 1
+                assert r[23] == sign / (60 if fix and not pad else fps)
+print("PASS: dot placement, location opacity, timing, wheel direction and native fallback.")

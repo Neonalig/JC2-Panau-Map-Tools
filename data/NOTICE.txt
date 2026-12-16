@@ -8,4 +8,5 @@ On 2026-12-16, JC2 Modding joined the settlement and saved object tables
 and retained the 5,364 entries associated with settlements. settlements.csv
 is editable text. Each row contains the instance and object IDs together
 in hex, the settlement index or stronghold hash in hex, the object type
-(R resource, B save bit, I inverted save bit, T trigger), and map X and Y.
+(R resource, B save bit, I inverted save bit, T trigger), map X and Y, and
+the settlement center X and Y.

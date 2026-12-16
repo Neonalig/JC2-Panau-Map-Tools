@@ -38,7 +38,7 @@ def setup(code, keys):
 
 
 def update(code, keys):
-    if code[2211] & 63 != abc("FORLOOP", 0):
+    if code[2021] & 63 != abc("LOADK", 0):
         raise ValueError("Stock PDA icon loop changed")
     load = keys.load
     # R14/15 are the map camera coordinates, R18 is zoom and R21 settlement opacity.
@@ -76,7 +76,7 @@ def update(code, keys):
         load(27, 0), load(28, POOL_SIZE), load(29, 1),
         *loop(27, body),
     ]
-    return insert(code, 2212, [
+    return insert(code, 2021, [
         keys.global_(22, b"Game"), load(23, METHOD), abc("GETTABLE", 23, 22, 23),
         load(24, None), abc("EQ", 1, 23, 24), jump(len(refresh)),
         *refresh,
