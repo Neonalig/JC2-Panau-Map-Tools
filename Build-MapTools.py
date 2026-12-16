@@ -8,10 +8,10 @@ from pda_bundle import abc, abx, insert, jump, patch_bundle, patch_script, read_
 
 STOCK_MOUSE = "d0e68f2189b98bcd74f1c54452020e9d3a3eb9a5d5ae6fd576fc12a4e6db4958"
 STOCK_MAP = "e0df4e33a78c4d22070f1b7b70983640a5dd13d2e8f835315de635c8b93d4e03"
-CLOSE_Z = -3400.0
+CLOSE_Z = -2000.0
 STOCK_CLOSE_Z = -6000.0
 DEFAULTS = {"EdgePan": True, "InvertWheel": True, "CloserZoom": True, "FogOfWar": True,
-            "FrameRateFix": True, "CursorZoom": True}
+            "FrameRateFix": True, "CursorZoom": True, "ShrinkPlayerArrow": True}
 
 
 class Constants:
@@ -140,9 +140,25 @@ def location_opacity(keys):
     ]
 
 
-def settlement_fade(code, keys, closer):
+def arrow_scale(keys, start, near):
+    # R27 holds the stock arrow scale. R18 still holds the map camera Z.
+    load = keys.load
+    return [
+        load(28, start), abc("LT", 0, 28, 18), jump(10),
+        abc("SUB", 28, 18, 28), load(29, 0.75 / (near - start)),
+        abc("MUL", 28, 28, 29), load(29, 1), abc("SUB", 28, 29, 28),
+        load(29, 0.25), abc("LT", 0, 28, 29), jump(1),
+        abc("MOVE", 28, 29), abc("MUL", 27, 27, 28),
+    ]
+
+
+def settlement_fade(code, keys, closer, shrink_arrow):
     near = CLOSE_Z if closer else STOCK_CLOSE_Z
     start = STOCK_CLOSE_Z if closer else near - 0.2 * (near + 39800.0)
+    if shrink_arrow:
+        if code[2427] != keys.load(28, b"rico") or code[2431] != abc("MOVE", 30, 27):
+            raise ValueError("Stock player arrow scale changed")
+        code = insert(code, 2427, arrow_scale(keys, start, near))
     # R21 is free between the clouds update and the end of the icon loop.
     opacity = [
         keys.load(21, near),
@@ -224,7 +240,7 @@ def map_controls(root, settings):
     keys = Constants(update)
     code = update.code.copy()
     closer = settings["CloserZoom"] or settings["FogOfWar"]
-    code = settlement_fade(code, keys, closer)
+    code = settlement_fade(code, keys, closer, settings["ShrinkPlayerArrow"])
     if closer:
         # The update compares the proposed camera Z, then reloads the limit on overshoot.
         for pc, register in ((635, 23), (638, 22)):

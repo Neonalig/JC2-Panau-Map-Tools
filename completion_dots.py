@@ -6,6 +6,7 @@ from pda_bundle import abc, abx, BIAS, insert, jump
 POOL_SIZE = 128
 POOL = b"completion_dots"
 METHOD = b"GetMapPoint"
+TINTS = b"completion_tints"
 
 
 def loop(register, body):
@@ -29,7 +30,16 @@ def setup(code, keys):
         load(20, b"positionU"), load(21, 0), abc("SETTABLE", 19, 20, 21),
         load(20, b"positionV"), load(21, 6), abc("SETTABLE", 19, 20, 21),
     ]
+    # GetMapPoint returns 0 for destructibles and 1 for collectibles.
+    tints = [abc("NEWTABLE", 14), load(15, TINTS), abc("SETTABLE", 2, 15, 14)]
+    for resource, channel in enumerate((0, 255)):
+        tints += [
+            keys.global_(15, b"Color"), load(17, b"new"), abc("SELF", 15, 15, 17),
+            load(17, 255), load(18, channel), load(19, channel), abc("CALL", 15, 5, 2),
+            load(16, resource), abc("SETTABLE", 14, 16, 15),
+        ]
     pool = [
+        *tints,
         abc("NEWTABLE", 14), load(15, POOL), abc("SETTABLE", 2, 15, 14),
         load(15, 0), load(16, POOL_SIZE), load(17, 1),
         *loop(15, clone),
@@ -50,6 +60,9 @@ def update(code, keys):
     draw = [
         abc("MOVE", 31, 23), abc("MOVE", 32, 22), abc("MOVE", 33, 27),
         abc("CALL", 31, 3, 5),
+        load(35, b"material"), abc("GETTABLE", 35, 30, 35),
+        load(36, TINTS), abc("GETTABLE", 36, 2, 36), abc("GETTABLE", 36, 36, 34),
+        load(37, b"diffuse"), abc("SETTABLE", 35, 37, 36),
         load(35, b"active"), abc("LOADBOOL", 36, 1), abc("SETTABLE", 30, 35, 36),
         load(35, b"opacity"), abc("MUL", 36, 25, 33), abc("SETTABLE", 30, 35, 36),
         load(35, b"position"), abc("GETTABLE", 35, 30, 35),

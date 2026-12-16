@@ -86,26 +86,29 @@ objects = {}
 initial = [None] * 39
 initial[2] = objects
 initial[12] = {b"clone": clone}
-execute(setup, initial, {}, setup_keys)
+color = {b"new": lambda self, *rgb: [rgb]}
+execute(setup, initial, {b"Color": color}, setup_keys)
 pool = objects[dots.POOL]
 assert len(pool) == 128 and not any(dot[b"active"] for dot in pool.values())
 
 
 def point(game, index, *args):
     if index == 0:
-        assert args == (120, -130, -3400)
+        assert args == (120, -130, tools["CLOSE_Z"])
         return [game["count"]]
-    return (index, -index, 0.5, index % 2)
+    return (index, -index, 0.5, (index + game["count"]) % 2)
 
 
 for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 20), (0, 0, 0)]:
     r = [None] * 54
-    r[2], r[6], r[14], r[15], r[18], r[21] = objects, menu, 120, -130, -3400, alpha
+    r[2], r[6], r[14], r[15], r[18], r[21] = objects, menu, 120, -130, tools["CLOSE_Z"], alpha
     execute(update, r, {dots.METHOD: point, "count": count}, update_keys)
     for index, dot in pool.items():
         expected = index <= count and menu in (0, 11) and alpha < 99
         assert dot[b"active"] == expected
         if expected:
+            tint = (255, 255, 255) if (index + count) % 2 else (255, 0, 0)
+            assert dot[b"material"][b"diffuse"] == tint
             assert dot[b"opacity"] == (99 - alpha) * 0.5
             assert dot[b"position"]["xyz"] == (index, -index, -54)
             assert dot[b"material"][b"pda_icons_dif"] == {b"positionU": 0, b"positionV": 6}
@@ -113,6 +116,14 @@ execute(update, r, {}, update_keys)
 def run(name, r, game, *args):
     keys = Constants(type("Proto", (), {"constants": []}))
     execute(tools[name](keys, *args), r, game, keys.additions)
+
+
+for start, near in ((-6000, tools["CLOSE_Z"]), (-12760, -6000)):
+    for z, factor in ((-39800, 1), (start, 1), ((start + near) / 2, 0.625), (near, 0.25), (0, 0.25)):
+        r = [None] * 54
+        r[18], r[27] = z, 8
+        run("arrow_scale", r, {}, start, near)
+        assert r[27] == 8 * factor and r[18] == z
 
 
 def location(game, index, x, y):
@@ -168,10 +179,11 @@ def stock_hit(center, cursor, z):
     return tuple(c + p / 0.015625 / (-39800 / z) for c, p in zip(center, cursor))
 
 
-center = (600, -1250)
+center = (600, -1000)
+assert cursor_step((600, -1250), (0, -250), -39800, tools["CLOSE_Z"]) == (600, -16384)
 for aspect in (4 / 3, 16 / 9, 21 / 9, 32 / 9):
     cursor = (60 * aspect, -250)
-    for before, after in ((-39800, -3400), (-3400, -6000), (-6000, -6000)):
+    for before, after in ((-39800, tools["CLOSE_Z"]), (tools["CLOSE_Z"], -6000), (-6000, -6000)):
         moved = cursor_step(center, cursor, before, after)
         old_hit = stock_hit(center, cursor, before)
         new_hit = stock_hit(moved, cursor, after)
@@ -179,10 +191,10 @@ for aspect in (4 / 3, 16 / 9, 21 / 9, 32 / 9):
         restored = cursor_step(moved, cursor, after, before, -1)
         assert all(abs(a - b) < 1e-6 for a, b in zip(center, restored))
     for blocked in (b"g_pc_gamepad", b"g_grab_map", b"g_grab_zoom_map"):
-        assert cursor_step(center, cursor, -8000, -3400, blocked=blocked) == center
-    assert cursor_step(center, cursor, -8000, -3400, axis=0) == center
-assert cursor_step((16000, -16000), (100, -200), -9000, -3400) == (16384, -16384)
-assert cursor_step(center, (0, 0), -9000, -3400) == center
+        assert cursor_step(center, cursor, -8000, tools["CLOSE_Z"], blocked=blocked) == center
+    assert cursor_step(center, cursor, -8000, tools["CLOSE_Z"], axis=0) == center
+assert cursor_step((16000, -16000), (100, -200), -9000, tools["CLOSE_Z"]) == (16384, -16384)
+assert cursor_step(center, (0, 0), -9000, tools["CLOSE_Z"]) == center
 
 # Edge panning must not displace the anchor during a wheel tick.
 r = [None] * 54
