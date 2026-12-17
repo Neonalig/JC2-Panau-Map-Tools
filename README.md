@@ -6,7 +6,7 @@ Pan at the screen edges and drag empty space on the PDA and beacon drop maps. Sc
 
 [Install and test](INSTALL.md)
 
-Enable Radar Dots to show nearby targets on the minimap. Requires JC2 Asset Composition 0.7.7 or later.
+Enable Radar Dots to show nearby targets on the minimap. Requires JC2 Asset Composition 0.7.12 or later.
 
 ## Build
 

@@ -3,6 +3,7 @@
 #include "JC2Callbacks.h"
 #include "JC2Gameplay.h"
 #include "JC2Logging.h"
+#include "JC2Startup.h"
 #include "JC2Handlers.h"
 
 #include <Windows.h>
@@ -352,5 +353,5 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     FlushInstructionCache(GetCurrentProcess(), operand, sizeof(offset));
     Log("Installed the map marker callback.");
     if (radarEnabled)
-        InstallRadar();
+        jc2::AfterProfile("PanauMapTools::InstallRadar", InstallRadar, logPath);
 }
