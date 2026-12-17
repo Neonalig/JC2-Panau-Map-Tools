@@ -1,6 +1,6 @@
 # Panau Map Tools
 
-Requires Steam Win32 Just Cause 2 and JC2 Asset Composition 0.7.15 or later.
+Requires Steam Win32 Just Cause 2 and JC2 Asset Composition 0.7.18 or later.
 
 1. Exit JC2. Disable older standalone and combined PDA packs. Move loose copies of `pda.blz` out of dropzone.
 2. Install JC2 Asset Composition and Panau Map Tools, choose map settings and deploy.

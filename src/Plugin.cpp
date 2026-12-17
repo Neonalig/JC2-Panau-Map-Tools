@@ -10,6 +10,7 @@
 
 #include <Windows.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -50,7 +51,17 @@ bool fastTravel;
 bool rooftopMarkers;
 std::mutex waypointLock;
 bool waypointNeedsSurface;
+bool mapGameplayReady;
 float waypointX, waypointZ;
+
+struct MapCompletion
+{
+    std::vector<maptools::Point> world;
+    std::vector<maptools::Point> centered;
+    unsigned liveCompleted{};
+};
+
+std::atomic<std::shared_ptr<const MapCompletion>> mapCompletion;
 
 void Configure()
 {
@@ -138,17 +149,11 @@ void __fastcall PlaceWaypoint(void* game, void*, float x, float z, float altitud
 {
     const jc2::HandlerScope handler("PanauMapTools::PlaceWaypoint");
     const std::lock_guard lock(waypointLock);
+    using Place = void(__thiscall*)(void*, float, float, float);
+    reinterpret_cast<Place>(image + kPlaceWaypoint)(game, x, z, altitude);
     waypointNeedsSurface = true;
     waypointX = x;
     waypointZ = z;
-    if (WaypointSurface(x, z, altitude) && *logPath)
-    {
-        char message[128];
-        sprintf_s(message, "Placed GPS marker at (%.1f, %.1f, %.1f) on the static surface.", x, altitude, z);
-        Log(message);
-    }
-    using Place = void(__thiscall*)(void*, float, float, float);
-    reinterpret_cast<Place>(image + kPlaceWaypoint)(game, x, z, altitude);
 }
 
 bool ResolveNearbyWaypoint()
@@ -173,7 +178,7 @@ bool ResolveNearbyWaypoint()
         {
             using Place = void(__thiscall*)(void*, float, float, float);
             reinterpret_cast<Place>(image + kPlaceWaypoint)(nullptr, point[0], point[2], altitude);
-            Log("Updated the GPS marker after static scenery streamed in.");
+            Log("Updated GPS marker height on the static surface during gameplay.");
         }
         return true;
     }
@@ -183,15 +188,45 @@ bool ResolveNearbyWaypoint()
     }
 }
 
-bool __cdecl CheckWaypointSurface(const MSG*)
+bool __cdecl PollMapState(const MSG*)
 {
-    if (jc2::ReadGameplayState(image).Interactive())
+    static ULONGLONG nextCompletion{};
+    if (!mapGameplayReady || !jc2::ReadGameplayState(image).Active())
+        return true;
+
+    const auto now = GetTickCount64();
+    if (now >= nextCompletion)
     {
-        const std::lock_guard lock(waypointLock);
-        if (waypointNeedsSurface && ResolveNearbyWaypoint())
+        nextCompletion = now + (radarEnabled ? 500 : 1000);
+        try
+        {
+            auto completion = std::make_shared<MapCompletion>();
+            completion->world = maptools::Remaining(completion->liveCompleted);
+            completion->centered = completion->world;
+            for (auto& point : completion->centered)
+                point.Center();
+            mapCompletion.store(std::move(completion));
+        }
+        catch (...)
+        {
+            Log("Could not refresh completion dots.");
+        }
+    }
+    if (rooftopMarkers)
+    {
+        const std::unique_lock lock(waypointLock, std::try_to_lock);
+        if (lock && waypointNeedsSurface && ResolveNearbyWaypoint())
             waypointNeedsSurface = false;
     }
     return true;
+}
+
+bool WatchMapState()
+{
+    mapGameplayReady = jc2::WatchGameplay("PanauMapTools::MapState",
+        [] { mapGameplayReady = false; return true; },
+        [] { mapGameplayReady = true; return true; }, logPath);
+    return mapGameplayReady && jc2::WatchWindow("PanauMapTools::PollMapState", PollMapState, 500);
 }
 
 bool InstallWaypointSurface()
@@ -267,22 +302,13 @@ void CaptureRadar(const BYTE* minimap)
     if (!subscribed)
         return;
     // Only the game thread reads the save and minimap. Present receives an immutable snapshot.
-    static std::shared_ptr<const std::vector<maptools::Point>> points;
-    static ULONGLONG nextQuery{};
     RadarFrame frame;
     if (jc2::ReadGameplayState(image).Interactive() && ReadRadar(frame.view, minimap))
     {
         frame.updated = GetTickCount64();
-        if (frame.updated >= nextQuery)
-        {
-            unsigned liveCompleted{};
-            points = std::make_shared<const std::vector<maptools::Point>>(maptools::Remaining(liveCompleted));
-            nextQuery = frame.updated + 500;
-        }
-        frame.points = points;
+        if (const auto completion = mapCompletion.load())
+            frame.points = {completion, &completion->world};
     }
-    else
-        nextQuery = 0;
     const std::lock_guard lock(radarLock);
     radar = frame;
 }
@@ -315,10 +341,7 @@ bool InstallRadar()
 
 struct Markers
 {
-    std::vector<maptools::Point> points;
     maptools::VisibleMarkers visible;
-    unsigned liveCompleted{};
-    ULONGLONG nextQuery{};
     ULONGLONG nextLog{};
 
     void Update(float x, float y, float z, float small, float large)
@@ -328,19 +351,16 @@ struct Markers
         if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || z >= 0)
             return;
 
-        const auto now = GetTickCount64();
-        if (now >= nextQuery)
-        {
-            points = maptools::Remaining(liveCompleted);
-            for (auto& point : points)
-                point.Center();
-            nextQuery = now + 500;
-        }
+        const auto completion = mapCompletion.load();
+        if (!completion)
+            return;
+        const auto& points = completion->centered;
 
         const auto width = *reinterpret_cast<const DWORD*>(image + kDisplayWidth);
         const auto height = *reinterpret_cast<const DWORD*>(image + kDisplayHeight);
         const float aspect = width && height ? static_cast<float>(width) / static_cast<float>(height) : 16.0f / 9.0f;
         visible.Select(points, x, y, z, aspect);
+        const auto now = GetTickCount64();
         if (*logPath && now >= nextLog)
         {
             char message[256];
@@ -352,7 +372,7 @@ struct Markers
                 "Showing %td pickups, %td destructibles, %td SAMs and %td faction items of %zu remaining points. "
                 "Live objects excluded %u completed targets.",
                 x, y, z, small, large, count(maptools::Dot::Resource), count(maptools::Dot::Destructible),
-                count(maptools::Dot::SAM), count(maptools::Dot::Faction), points.size(), liveCompleted);
+                count(maptools::Dot::SAM), count(maptools::Dot::Faction), points.size(), completion->liveCompleted);
             Log(message);
             if (previous.distanceSquared > visible.tolerance * visible.tolerance)
             {
@@ -401,15 +421,15 @@ int __cdecl GetMapPoint(void* state)
     }
     if (index == -2)
     {
-        static thread_local ULONGLONG nextTrace{};
+        static std::atomic<ULONGLONG> nextTrace{};
         const auto now = GetTickCount64();
-        if (*logPath && now >= nextTrace)
+        auto next = nextTrace.load();
+        if (*logPath && now >= next && nextTrace.compare_exchange_strong(next, now + 1000))
         {
             char message[128];
             sprintf_s(message, "Camera Z %.1f. Arrow scale requested %.3f, applied %.3f.",
                 read(state, 3, 0), read(state, 4, 0), read(state, 5, 0));
             Log(message);
-            nextTrace = now + 1000;
         }
         return 0;
     }
@@ -564,9 +584,8 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     {
         const bool waypointSurface = InstallWaypointSurface();
         Log(waypointSurface ? "Installed GPS surface placement." : "Could not install GPS surface placement.");
-        if (waypointSurface && !jc2::WatchWindow("PanauMapTools::CheckWaypointSurface", CheckWaypointSurface, 500))
-            Log("Could not schedule GPS surface updates for distant markers.");
     }
+    jc2::QueueStartup("PanauMapTools::WatchMapState", WatchMapState, logPath);
     if (radarEnabled)
         jc2::QueueStartup("PanauMapTools::InstallRadar", InstallRadar, logPath);
 }
