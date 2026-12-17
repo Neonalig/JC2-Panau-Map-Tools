@@ -66,19 +66,19 @@ void Configure()
     if (wcscpy_s(name, space, L"JC2PanauMapTools.ini"))
         return;
     radarEnabled = GetPrivateProfileIntW(L"Map", L"RadarDots", 1, file) == 1;
-    snapToDots = GetPrivateProfileIntW(L"Map", L"SnapToDots", 0, file) != 0;
+    snapToDots = GetPrivateProfileIntW(L"Map", L"SnapToDots", 1, file) != 0;
     preciseHover = GetPrivateProfileIntW(L"Map", L"PreciseHover", 1, file) != 0;
-    const auto optIn = [&](const wchar_t* key, const wchar_t* option) {
+    const auto enabled = [&](const wchar_t* key, const wchar_t* option) {
         wchar_t separate[MAX_PATH];
         const auto folderLength = static_cast<size_t>(name - file);
         std::wmemcpy(separate, file, folderLength);
-        int fallback = 0;
+        int fallback = 1;
         if (!wcscpy_s(separate + folderLength, MAX_PATH - folderLength, option))
-            fallback = GetPrivateProfileIntW(L"Map", key, 0, separate) == 1;
+            fallback = GetPrivateProfileIntW(L"Map", key, 1, separate) == 1;
         return GetPrivateProfileIntW(L"Map", key, fallback, file) == 1;
     };
-    fastTravel = optIn(L"FastTravel", L"JC2PanauMapTools\\FastTravel.ini");
-    rooftopMarkers = optIn(L"RooftopMarkers", L"JC2PanauMapTools\\RooftopMarkers.ini");
+    fastTravel = enabled(L"FastTravel", L"JC2PanauMapTools\\FastTravel.ini");
+    rooftopMarkers = enabled(L"RooftopMarkers", L"JC2PanauMapTools\\RooftopMarkers.ini");
     if (!jc2::logging::Enabled(file, L"Map"))
         return;
     if (!wcscpy_s(name, space, L"JC2PanauMapTools.log"))

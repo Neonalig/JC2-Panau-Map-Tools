@@ -8,7 +8,7 @@ Requires Steam Win32 Just Cause 2 and JC2 Asset Composition 0.7.15 or later.
 
 To uninstall, disable Panau Map Tools and redeploy.
 
-Enable **Fast Travel** to add the button to discovered settlement details. The button appears after unlocking extraction, during free roam with no heat.
+**Fast Travel** appears in discovered settlement details after you unlock extraction, during free roam with no heat.
 
 ## Settings
 
@@ -24,9 +24,9 @@ ShrinkIcons=2
 ShowSAMs=1
 FactionItems=4
 RadarDots=1
-FastTravel=0
-RooftopMarkers=0
-SnapToDots=0
+FastTravel=1
+RooftopMarkers=1
+SnapToDots=1
 PreciseHover=1
 FrameRateFix=1
 CloserZoom=1
