@@ -1,6 +1,6 @@
 # Panau Map Tools
 
-Requires Steam Win32 Just Cause 2 and JC2 Asset Composition 0.7.12 or later.
+Requires Steam Win32 Just Cause 2 and JC2 Asset Composition 0.7.15 or later.
 
 1. Exit JC2. Disable older standalone and combined PDA packs. Move loose copies of `pda.blz` out of dropzone.
 2. Deploy JC2 Asset Composition first. Install Panau Map Tools, choose map settings and deploy.
@@ -34,7 +34,7 @@ FogOfWar=1
 - `FrameRateFix` uses elapsed time for panning and held controls. Wheel ticks and mouse drag distances use a fixed 60 FPS reference. Turn off to restore original timing.
 - `ShowSAMs=1` adds purple dots for SAM sites. Off by default.
 - `FactionItems` marks uncollected black boxes, drug drops and skulls in green. Choose 0 for Never, 1 to reveal each item when you discover the nearest settlement or 2 for Always. Faction items ignore settlement completion and Fog of War.
-- `RadarDots=1` adds nearby dots to the gameplay radar. Uses the same Fog of War, faction and SAM settings. Requires JC2 Asset Composition 0.7.12 or later. Off by default.
+- `RadarDots=1` adds nearby dots to the gameplay radar. Uses the same Fog of War, faction and SAM settings. Requires JC2 Asset Composition 0.7.15 or later. Off by default.
 - `ShrinkIcons` only applies past the original zoom limit. At full zoom, markers target 70% of their on-screen size at that limit. Choose 0 for None, 1 for Player or 2 for Everything, including dots and waypoints.
 - `CloserZoom` lets you zoom in three times as far as the original map. Fog of War always enables Closer Zoom.
 - `FogOfWar` reveals remaining targets above 50% location completion. Dots reach full brightness at 85%. Zoom in to fade the location icon and see the targets at their map positions.

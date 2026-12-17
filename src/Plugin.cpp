@@ -158,13 +158,14 @@ bool __fastcall UpdateRadar(BYTE* minimap, void*, DWORD tick)
     return result;
 }
 
-void InstallRadar()
+bool InstallRadar()
 {
     auto* update = image + kRadarUpdate;
     const bool installed = !std::memcmp(update, "\x55\x8b\xec\x83\xec\x08\xa1", 7) &&
         !std::memcmp(update + 0xc7, "\x5f\x5e\xb0\x01\x5b\x8b\xe5\x5d\xc2\x04\x00", 11) &&
         jc2::ReplaceCallback(reinterpret_cast<void**>(image + kRadarSlot), update, reinterpret_cast<void*>(UpdateRadar));
     Log(installed ? "Installed the radar callback." : "Skipped radar dots. The minimap callback changed.");
+    return installed;
 }
 
 struct Markers
@@ -353,5 +354,5 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     FlushInstructionCache(GetCurrentProcess(), operand, sizeof(offset));
     Log("Installed the map marker callback.");
     if (radarEnabled)
-        jc2::AfterProfile("PanauMapTools::InstallRadar", InstallRadar, logPath);
+        jc2::QueueStartup("PanauMapTools::InstallRadar", InstallRadar, logPath);
 }
