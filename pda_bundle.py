@@ -201,17 +201,22 @@ def patch_script(asset, digest, edit):
                 if root.end != start + length:
                     raise ValueError("Invalid Lua chunk length")
                 result = bytearray(asset)
+                changes = []
                 for proto, additions, code, stack in sorted(edit(root), key=lambda change: -change[0].stack):
                     if proto.debug:
                         raise ValueError("Unsupported Lua debugging information")
+                    child_growth = sum(delta for offset, delta in changes if offset < proto.code_start)
+                    code_start = proto.code_start + child_growth
+                    proto_end = proto.end + child_growth
                     replacement = bytes([max(stack, asset[proto.stack])])
                     replacement += asset[proto.stack + 1:proto.constants_start]
                     replacement += integer(len(proto.constants) + len(additions))
                     replacement += asset[proto.constants_start + 4:proto.constants_end]
                     replacement += b"".join(map(lua_constant, additions))
-                    replacement += asset[proto.constants_end:proto.code_start]
+                    replacement += result[proto.constants_end:code_start]
                     replacement += integer(len(code)) + b"".join(map(integer, code))
-                    result[proto.stack:proto.end] = replacement
+                    result[proto.stack:proto_end] = replacement
+                    changes.append((proto.stack, len(replacement) - (proto_end - proto.stack)))
                 growth = len(result) - len(asset)
                 for field in (0x20, block, start - 4):
                     pack_into("<I", result, field, u32(asset, field) + growth)

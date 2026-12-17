@@ -30,6 +30,7 @@ struct VisibleMarkers
     Comparison nearest;
 
     void Select(const std::vector<Point>& candidates, float x, float y, float z, float aspect);
+    const Point* Closest(float x, float y, float radius) const;
     float Opacity(float iconX, float iconY);
 };
 

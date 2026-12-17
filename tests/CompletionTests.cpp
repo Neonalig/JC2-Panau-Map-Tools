@@ -60,11 +60,12 @@ bool CheckLiveObjects()
     Put(table + 0xac, 0x211d00u);
     const std::vector<Entry> rows{{42, 1, 'B', 0, 0}, {43, 1, 'R', 0, 0}};
     const std::vector<Entry> faction{{42, 1, 'F', 0, 0}};
-    if (Filter(rows, progress).size() != 2 || !Filter(faction, progress).empty() || progress.liveCompleted != 1)
+    if (Filter(rows, progress).size() != 2 ||
+        !Filter(faction, progress, false, FactionItems::Always).empty() || progress.liveCompleted != 1)
         return false;
     object[0x30] = 0x20;
     progress.liveCompleted = 0;
-    if (Filter(faction, progress).size() != 1)
+    if (Filter(faction, progress, false, FactionItems::Always).size() != 1)
         return false;
     const auto points = Filter(rows, progress);
     if (points.size() != 1 || points[0].kind != Dot::Resource || progress.liveCompleted != 1)
@@ -81,14 +82,34 @@ bool CheckLiveObjects()
 bool CheckFactionItems()
 {
     Progress progress;
-    const std::vector<Entry> rows{{42, 1, 'F', 4, 5, 8, 9}};
+    constexpr DWORD residential = 176;
+    const std::vector<Entry> rows{{42, residential, 'F', 4, 5, 8, 9}};
     if (!Filter(rows, progress).empty() || Filter(rows, progress, false, FactionItems::Always).size() != 1)
         return false;
-    progress.reveal[1] = Reveal(4, 4, true);
+    for (const unsigned done : {49, 50, 51, 75, 100})
+    {
+        progress.reveal[residential] = Reveal(done, 100, true);
+        const std::vector<Entry> targets{{43, residential, 'R', 4, 5, 8, 9}, {44, residential, 'B', 4, 5, 8, 9}};
+        const auto faction = Filter(rows, progress, false, FactionItems::WithSettlementTargets);
+        const auto normal = Filter(targets, progress);
+        if (normal.empty() != faction.empty() ||
+            (done <= 50 && !faction.empty()) ||
+            (done > 50 && done < 100 && (faction.size() != 1 || normal.size() != 2 ||
+                faction[0].opacity != normal[0].opacity || faction[0].opacity != normal[1].opacity)))
+            return false;
+    }
+    progress.reveal[residential] = Reveal(3, 4, true);
+    const auto faded = Filter(rows, progress, false, FactionItems::WithSettlementTargets);
+    if (!Filter(rows, progress).empty() || Filter(rows, progress, false, FactionItems::Discovered).size() != 1 ||
+        faded.size() != 1 || faded[0].opacity != progress.reveal[residential])
+        return false;
+    progress.reveal[residential] = Reveal(4, 4, true);
+    progress.completedSettlements.insert(residential);
     progress.bits.insert(42);
     const auto points = Filter(rows, progress);
     if (points.size() != 1 || points[0].kind != Dot::Faction || points[0].opacity != 1 ||
-        !Filter(rows, progress, false, FactionItems::Never).empty())
+        !Filter(rows, progress, false, FactionItems::Never).empty() ||
+        !Filter(rows, progress, false, FactionItems::WithSettlementTargets).empty())
         return false;
     maptools::VisibleMarkers visible;
     visible.Select(points, 4, 5, -2000, 1);
@@ -205,7 +226,13 @@ bool CheckSettlements(Progress& progress)
     Put(reinterpret_cast<Address>(info) + 4, WORD{32});
     Put(row + 0x20, 99u);
     Put(row + 0x30, 0x24u);
-    return ReadSettlements(table, table, true, true, progress) && progress.reveal[99] == 1;
+    if (!ReadSettlements(table, table, true, true, progress) || progress.reveal[99] != 1 ||
+        !progress.completedSettlements.empty())
+        return false;
+    Put(row + 0x62, WORD{7});
+    Progress completed;
+    return ReadSettlements(table, table, false, true, completed) &&
+        completed.reveal[1] == 0 && completed.completedSettlements.contains(1);
 }
 }
 

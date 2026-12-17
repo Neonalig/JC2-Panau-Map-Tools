@@ -2,9 +2,11 @@
 #include "Radar.h"
 #include "JC2Callbacks.h"
 #include "JC2Gameplay.h"
+#include "JC2GameplayPatches.h"
 #include "JC2Logging.h"
 #include "JC2Startup.h"
 #include "JC2Handlers.h"
+#include "JC2Workers.h"
 
 #include <Windows.h>
 #include <algorithm>
@@ -26,6 +28,12 @@ constexpr DWORD kDisplayWidth = 0xC8C684;
 constexpr DWORD kDisplayHeight = 0xC8C688;
 constexpr DWORD kRadarSlot = 0xAB9138;
 constexpr DWORD kRadarUpdate = 0x402D40;
+constexpr DWORD kPlaceWaypoint = 0x1E0BD0;
+constexpr DWORD kPhysicsWorld = 0xD8FFF4;
+constexpr DWORD kCastRay = 0x5A9A50;
+constexpr DWORD kInitCollector = 0x5ACCA0;
+constexpr DWORD kFilterCollector = 0x1EF990;
+constexpr DWORD kCollectorVtable = 0xAB4D74;
 
 using Method = int(__cdecl*)(void*);
 using Register = void(__cdecl*)(void*, const char*, Method);
@@ -36,6 +44,11 @@ BYTE* image;
 LONG initialized;
 wchar_t logPath[MAX_PATH];
 bool radarEnabled;
+bool snapToDots;
+bool preciseHover;
+std::mutex waypointLock;
+bool waypointNeedsSurface;
+float waypointX, waypointZ;
 
 void Configure()
 {
@@ -50,7 +63,9 @@ void Configure()
     const auto space = MAX_PATH - (name - file);
     if (wcscpy_s(name, space, L"JC2PanauMapTools.ini"))
         return;
-    radarEnabled = GetPrivateProfileIntW(L"Map", L"RadarDots", 0, file) == 1;
+    radarEnabled = GetPrivateProfileIntW(L"Map", L"RadarDots", 1, file) == 1;
+    snapToDots = GetPrivateProfileIntW(L"Map", L"SnapToDots", 0, file) != 0;
+    preciseHover = GetPrivateProfileIntW(L"Map", L"PreciseHover", 1, file) != 0;
     if (!jc2::logging::Enabled(file, L"Map"))
         return;
     if (!wcscpy_s(name, space, L"JC2PanauMapTools.log"))
@@ -60,6 +75,123 @@ void Configure()
 void Log(const char* message)
 {
     jc2::logging::Write(logPath, message);
+}
+
+bool WaypointSurface(float x, float z, float& altitude)
+{
+    struct Vector { float x, y, z; };
+    struct Ray { Vector origin, direction; };
+    struct Hit
+    {
+        const void* object{};
+        Vector normal{};
+        float fraction{1.0f};
+        std::array<DWORD, 7> details{0, 0, ~0u, ~0u, ~0u, ~0u, ~0u};
+    } hit;
+    static_assert(offsetof(Hit, fraction) == 0x10);
+    using Init = void*(__thiscall*)(void*, void*, void*, void*);
+    using Filter = void(__thiscall*)(void*, unsigned);
+    using Cast = bool(__thiscall*)(void*, const Ray*, float, float, Hit*, void*, int, int, unsigned);
+
+    if (!std::isfinite(x) || !std::isfinite(z) || !std::isfinite(altitude))
+        return false;
+    __try
+    {
+        auto* world = *reinterpret_cast<void**>(image + kPhysicsWorld);
+        if (!world)
+            return false;
+        alignas(16) BYTE collector[0xA0]{};
+        reinterpret_cast<Init>(image + kInitCollector)(collector, nullptr, nullptr, nullptr);
+        const auto* table = image + kCollectorVtable;
+        std::memcpy(collector, &table, sizeof(table));
+        reinterpret_cast<Filter>(image + kFilterCollector)(collector, 0);
+        const float top = std::max(3000.0f, altitude + 100.0f);
+        const float depth = top + 256.0f;
+        const Ray ray{{x, top, z}, {0, -1, 0}};
+        const auto cast = reinterpret_cast<Cast>(image + kCastRay);
+        if (!cast(world, &ray, 0.0f, depth, &hit, collector, 0, 0, 0) ||
+            !(hit.fraction >= 0.0f && hit.fraction < 1.0f && hit.normal.y > 0.0f))
+            return false;
+        altitude = top - depth * hit.fraction + 0.5f;
+        return true;
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return false;
+    }
+}
+
+void __fastcall PlaceWaypoint(void* game, void*, float x, float z, float altitude)
+{
+    const jc2::HandlerScope handler("PanauMapTools::PlaceWaypoint");
+    const std::lock_guard lock(waypointLock);
+    waypointNeedsSurface = true;
+    waypointX = x;
+    waypointZ = z;
+    if (WaypointSurface(x, z, altitude) && *logPath)
+    {
+        char message[128];
+        sprintf_s(message, "Placed GPS marker at (%.1f, %.1f, %.1f) on the static surface.", x, altitude, z);
+        Log(message);
+    }
+    using Place = void(__thiscall*)(void*, float, float, float);
+    reinterpret_cast<Place>(image + kPlaceWaypoint)(game, x, z, altitude);
+}
+
+bool ResolveNearbyWaypoint()
+{
+    __try
+    {
+        auto* map = *reinterpret_cast<BYTE**>(image + 0xD90C6C);
+        auto* marker = map ? map + 0x54 : nullptr;
+        if (!marker || !(*reinterpret_cast<const DWORD*>(marker + 0x30) & 4))
+            return true;
+        const auto* world = *reinterpret_cast<const BYTE* const*>(image + 0xD919F4);
+        const auto* camera = world ? *reinterpret_cast<const float* const*>(world + 0x10) : nullptr;
+        const auto* point = reinterpret_cast<const float*>(marker + 0x10);
+        if (point[0] != waypointX || point[2] != waypointZ)
+            return true;
+        if (!camera || !(std::hypot(point[0] - camera[0x54 / 4], point[2] - camera[0x5C / 4]) <= 120.0f))
+            return false;
+        float altitude = point[1];
+        if (!WaypointSurface(point[0], point[2], altitude))
+            return false;
+        if (std::abs(std::max(altitude, 200.0f) - point[1]) > 0.5f)
+        {
+            using Place = void(__thiscall*)(void*, float, float, float);
+            reinterpret_cast<Place>(image + kPlaceWaypoint)(nullptr, point[0], point[2], altitude);
+            Log("Updated the GPS marker after static scenery streamed in.");
+        }
+        return true;
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return false;
+    }
+}
+
+bool __cdecl CheckWaypointSurface(const MSG*)
+{
+    if (jc2::ReadGameplayState(image).Interactive())
+    {
+        const std::lock_guard lock(waypointLock);
+        if (waypointNeedsSurface && ResolveNearbyWaypoint())
+            waypointNeedsSurface = false;
+    }
+    return true;
+}
+
+bool InstallWaypointSurface()
+{
+    if (std::memcmp(image + kCastRay, "\x53\x8b\xdc\x83\xec\x08\x83\xe4\xf0", 9) ||
+        std::memcmp(image + kInitCollector, "\x55\x8b\xec\xf3\x0f\x10\x05", 7) ||
+        std::memcmp(image + kFilterCollector, "\x55\x8b\xec\x80\x7d\x08\x00", 7))
+        return false;
+    jc2::Patch sites[]{
+        {0xA3ABC3, reinterpret_cast<const void*>(&PlaceWaypoint), 0xE8, {0xE8, 0x08, 0x60, 0xBA, 0xFF}, 5},
+    };
+    jc2::HookTiming timing;
+    return jc2::WriteGameplayPatches(image, sites, true, timing);
 }
 
 struct RadarFrame
@@ -227,7 +359,33 @@ int __cdecl GetMapPoint(void* state)
     const auto push = reinterpret_cast<PushNumber>(image + kPushNumber);
     static Markers markers;
     static std::mutex mutex;
-    const float index = read(state, 2, -3.0f);
+    const float index = read(state, 2, -5.0f);
+    if (index == -3)
+    {
+        push(state, preciseHover ? 1.0f : 0.0f);
+        return 1;
+    }
+    if (index == -4)
+    {
+        float x = read(state, 3, 0);
+        float y = read(state, 4, 0);
+        const float zoom = read(state, 5, 0);
+        const auto height = *reinterpret_cast<const DWORD*>(image + kDisplayHeight);
+        if (snapToDots && zoom < 0 && height && std::isfinite(zoom))
+        {
+            constexpr float pixels = 8.0f;
+            const float radius = -zoom * (32768.0f / 39800.0f) * pixels / static_cast<float>(height);
+            const std::lock_guard lock(mutex);
+            if (const auto* point = markers.visible.Closest(x, y, radius))
+            {
+                x = point->x;
+                y = point->y;
+            }
+        }
+        push(state, x);
+        push(state, y);
+        return 2;
+    }
     if (index == -2)
     {
         static thread_local ULONGLONG nextTrace{};
@@ -301,6 +459,41 @@ int __cdecl GetMapDelta(void* state)
     return 1;
 }
 
+bool MapExtractionAllowed(float target)
+{
+    if (!(target >= 0 && target < 4096) || std::floor(target) != target)
+        return false;
+    __try
+    {
+        const auto* market = *reinterpret_cast<const BYTE* const*>(image + 0xD8FB30);
+        const auto* missions = *reinterpret_cast<const BYTE* const*>(image + 0xD919FC);
+        const auto* heat = *reinterpret_cast<const BYTE* const*>(image + 0xD91710);
+        const auto* manager = *reinterpret_cast<const BYTE* const*>(image + 0xD8FB24);
+        const auto* player = manager ? *reinterpret_cast<const BYTE* const*>(manager + 0x3570) : nullptr;
+        const auto* actor = player ? *reinterpret_cast<const BYTE* const*>(player + 0x48) : nullptr;
+        if (!market || !market[0x16] || market[0x17] || market[0x3E9] ||
+            !missions || *reinterpret_cast<const void* const*>(missions + 0xD8) ||
+            !heat || *reinterpret_cast<const DWORD*>(heat + 0x84) ||
+            !actor || !actor[0x728] || !(*reinterpret_cast<const float*>(actor + 0xE8) > 0.0f))
+            return false;
+
+        using FindIcon = const void*(__cdecl*)(int);
+        return reinterpret_cast<FindIcon>(image + 0x299510)(static_cast<int>(target)) != nullptr;
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return false;
+    }
+}
+
+int __cdecl CanMapExtract(void* state)
+{
+    const auto read = reinterpret_cast<ReadNumber>(image + kReadNumber);
+    const auto push = reinterpret_cast<PushNumber>(image + kPushNumber);
+    push(state, MapExtractionAllowed(read(state, 2, -1)) ? 1.0f : 0.0f);
+    return 1;
+}
+
 void __cdecl RegisterMethods(void* state, const char* name, Method cursor)
 {
     const jc2::HandlerScope handler("PanauMapTools::RegisterMethods");
@@ -308,7 +501,8 @@ void __cdecl RegisterMethods(void* state, const char* name, Method cursor)
     add(state, name, cursor);
     add(state, "GetMapPointV2", GetMapPoint);
     add(state, "GetMapDelta", GetMapDelta);
-    Log("Registered Game:GetMapPointV2 and Game:GetMapDelta.");
+    add(state, "CanMapExtract", CanMapExtract);
+    Log("Registered the map markers, timing and extraction methods.");
 }
 
 bool SupportedGame()
@@ -353,6 +547,10 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     VirtualProtect(operand, sizeof(offset), protection, &ignored);
     FlushInstructionCache(GetCurrentProcess(), operand, sizeof(offset));
     Log("Installed the map marker callback.");
+    const bool waypointSurface = InstallWaypointSurface();
+    Log(waypointSurface ? "Installed GPS surface placement." : "Could not install GPS surface placement.");
+    if (waypointSurface && !jc2::WatchWindow("PanauMapTools::CheckWaypointSurface", CheckWaypointSurface, 500))
+        Log("Could not schedule GPS surface updates for distant markers.");
     if (radarEnabled)
         jc2::QueueStartup("PanauMapTools::InstallRadar", InstallRadar, logPath);
 }

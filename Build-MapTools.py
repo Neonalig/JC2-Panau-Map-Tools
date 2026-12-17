@@ -4,6 +4,7 @@ import argparse
 from configparser import ConfigParser
 from pathlib import Path
 from pda_bundle import abc, abx, insert, jump, patch_bundle, patch_script, read_pda
+import fast_travel
 
 
 STOCK_MOUSE = "d0e68f2189b98bcd74f1c54452020e9d3a3eb9a5d5ae6fd576fc12a4e6db4958"
@@ -15,6 +16,7 @@ MIN_SCREEN_SCALE = 0.70
 DEFAULTS = {"EdgePan": True, "InvertWheel": True, "CloserZoom": True, "FogOfWar": True,
             "FrameRateFix": True, "CursorZoom": True, "DragOverIcons": True}
 SHRINK_MODES = (1, 0, 2)
+DEFAULT_SHRINK_MODE = 2
 
 
 class Constants:
@@ -45,7 +47,7 @@ def mouse_controls(root):
     return [(proto, [], insert(proto.code, 314, extra), 32)]
 
 
-def icon_mouse(root):
+def icon_mouse(root, drag):
     # The cursor script already pans underneath icons. Defer the separate
     # icon delegate until release, tracking movement even off the hit box.
     proto = root.children[9]
@@ -53,9 +55,67 @@ def icon_mouse(root):
     code = proto.code.copy()
     if code[129] != keys.load(18, 1) or code[179] != keys.global_(24, b"UI_CLICK_LEFT_DOWN"):
         raise ValueError("Stock icon mouse dispatch changed")
-    code[129] = keys.load(18, 2)
-    code = insert(code, 122, icon_click(keys), enter=True)
+    if drag:
+        code[129] = keys.load(18, 2)
+        code = insert(code, 122, icon_click(keys), enter=True)
+    if code[88] != abc("MOVE", 15, 21) or code[89] != abc("MOVE", 7, 19):
+        raise ValueError("Stock icon hit selection changed")
+    code = insert(code, 88, rank_icon_hit(keys))
+    code = insert(code, 44, hover_mode(keys))
     return [(proto, keys.additions, code, 28)]
+
+
+def hover_mode(keys):
+    load = keys.load
+    return [
+        abx("SETGLOBAL", 8, keys.index(b"g_pc_precise_hover")),
+        keys.global_(16, b"g_pc_gamepad"), abc("LOADBOOL", 17, 1),
+        abc("EQ", 1, 16, 17), jump(13),
+        keys.global_(16, b"Game"), load(17, b"GetMapPointV2"), abc("GETTABLE", 16, 16, 17),
+        abc("EQ", 1, 16, 8), jump(8),
+        abc("MOVE", 17, 14), load(18, -3), abc("CALL", 16, 3, 2),
+        abx("SETGLOBAL", 16, keys.index(b"g_pc_precise_hover")),
+        load(17, 1), abc("EQ", 0, 16, 17), jump(1), load(8, 4),
+    ]
+
+
+def rank_icon_hit(keys):
+    def k(value):
+        return 250 + keys.index(value)
+
+    # R8 carries the best angular distance across the stock hit tests.
+    code = [
+        abc("EQ", 1, 8, k(None)), jump(0),
+        keys.global_(21, b"Vector"), abc("SELF", 21, 21, k(b"new")), abc("CALL", 21, 2, 2),
+        abc("SELF", 22, 21, k(b"setVector")), abc("GETTABLE", 24, 19, k(b"position")), abc("CALL", 22, 3, 1),
+        abc("SELF", 22, 21, k(b"transform")), abc("MOVE", 24, 20), abc("CALL", 22, 3, 1),
+        abc("SELF", 22, 21, k(b"subtract")), abc("MOVE", 24, 2), abc("CALL", 22, 3, 1),
+        abc("SELF", 22, 21, k(b"normalize")), abc("CALL", 22, 2, 1),
+        abc("SELF", 22, 21, k(b"subtract")), abc("MOVE", 24, 3), abc("CALL", 22, 3, 1),
+        keys.load(22, 0),
+    ]
+    for axis in (b"x", b"y", b"z"):
+        code += [abc("GETTABLE", 23, 21, k(axis)), abc("MUL", 23, 23, 23), abc("ADD", 22, 22, 23)]
+    code += [abc("LT", 0, 22, 8), jump(2), abc("MOVE", 8, 22), abc("MOVE", 7, 19), jump(3)]
+    code[1] = jump(len(code) - 2)
+    return code
+
+
+def snap_waypoint(proto):
+    keys = Constants(proto)
+    if proto.code[87] != abc("MOVE", 7, 9):
+        raise ValueError("Stock waypoint placement changed")
+    load = keys.load
+    code = [
+        keys.global_(10, b"Game"), load(11, b"GetMapPointV2"), abc("GETTABLE", 11, 10, 11),
+        load(12, None), abc("EQ", 1, 11, 12), jump(13),
+        abc("MOVE", 12, 10), load(13, -4), abc("MOVE", 14, 9), abc("MOVE", 15, 8),
+        load(16, b"map_cam"), abc("GETTABLE", 16, 1, 16),
+        load(17, b"position"), abc("GETTABLE", 16, 16, 17),
+        load(17, b"z"), abc("GETTABLE", 16, 16, 17),
+        abc("CALL", 11, 6, 3), abc("MOVE", 9, 11), abc("MOVE", 8, 12),
+    ]
+    return proto, keys.additions, insert(proto.code, 87, code), 18
 
 
 def icon_click(keys):
@@ -351,6 +411,12 @@ def map_controls(root, settings):
     code = update.code.copy()
     closer = settings["CloserZoom"] or settings["FogOfWar"]
     code = settlement_fade(code, keys, closer, settings["ShrinkIcons"])
+    if code[803] != jump(29):
+        raise ValueError("Stock overlapping icon scan changed")
+    code = insert(code, 803, [
+        keys.global_(39, b"g_pc_precise_hover"), keys.load(40, 1),
+        abc("EQ", 1, 39, 40), jump(84),
+    ])
     if closer:
         # The update compares the proposed camera Z, then reloads the limit on overshoot.
         for pc, register in ((635, 23), (638, 22)):
@@ -381,14 +447,14 @@ def map_controls(root, settings):
         code[45] = abc("SETTABLE", 1, 250 + keys.index(b"zoom_in_max"), 3)
         code = insert(code, 45, [keys.load(3, CLOSE_Z)])
     changes.append((setup, keys.additions, code, 39))
-    return changes
+    return changes + [snap_waypoint(root.children[20])]
 
 
 def build(game, source, settings):
     def edit(data):
         data = patch_script(data, STOCK_MOUSE, mouse_controls)
-        if settings["DragOverIcons"]:
-            data = patch_script(data, STOCK_ICON_MOUSE, icon_mouse)
+        data = patch_script(data, STOCK_ICON_MOUSE, lambda root: icon_mouse(root, settings["DragOverIcons"]))
+        data = patch_script(data, fast_travel.STOCK_DETAILS, lambda root: fast_travel.patch(root, Constants))
         return patch_script(data, STOCK_MAP, lambda root: map_controls(root, settings))
 
     return patch_bundle(source.read_bytes() if source else read_pda(game), edit)
@@ -409,8 +475,8 @@ def main():
     settings = {}
     for name, default in DEFAULTS.items():
         settings[name] = ini.getboolean("Map", name, fallback=default)
-    mode = ini.getint("Map", "ShrinkIcons", fallback=1)
-    settings["ShrinkIcons"] = mode if mode in SHRINK_MODES else 1
+    mode = ini.getint("Map", "ShrinkIcons", fallback=DEFAULT_SHRINK_MODE)
+    settings["ShrinkIcons"] = mode if mode in SHRINK_MODES else DEFAULT_SHRINK_MODE
     data = build(args.game, args.source, settings)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("xb") as output:

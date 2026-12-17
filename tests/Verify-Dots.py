@@ -9,13 +9,14 @@ import sys
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 import completion_dots as dots
+import fast_travel
 from pda_bundle import BIAS, OPCODES, abc, patch_bundle, patch_script, read_pda
 
 tools = runpy.run_path(str(root / "Build-MapTools.py"))
 Constants = tools["Constants"]
 
 
-def execute(code, registers, game, keys):
+def execute(code, registers, game, keys, upvalues=()):
     r = registers
 
     def operand(index):
@@ -42,6 +43,8 @@ def execute(code, registers, game, keys):
             r[a] = {}
         elif op == "MOVE":
             r[a] = r[b]
+        elif op == "GETUPVAL":
+            r[a] = upvalues[b]
         elif op == "GETTABLE":
             r[a] = r[b].get(operand(c))
         elif op == "SETTABLE":
@@ -62,6 +65,8 @@ def execute(code, registers, game, keys):
             r[a] += r[a + 2]
             if r[a] <= r[a + 1]:
                 pc += bx - BIAS
+        elif op == "RETURN":
+            return
         else:
             r[a] = {"SUB": operator.sub, "MUL": operator.mul, "ADD": operator.add, "DIV": operator.truediv}[op](operand(b), operand(c))
     assert pc == len(code)
@@ -295,10 +300,40 @@ keys = Constants(type("Proto", (), {"constants": []}))
 verify_clicks(keys.additions, tools["icon_click"](keys))
 
 
+def verify_fast_travel():
+    keys = Constants(type("Proto", (), {"constants": []}))
+    show = fast_travel.show_button(keys, 2, 6, True)
+    click = fast_travel.handle_click(keys)
+    actions = []
+    frame, label = {}, {}
+    objects = {fast_travel.FRAME: frame, fast_travel.LABEL: label}
+    icons = {b"extract": lambda self: actions.append("extract") or []}
+    details = {b"close": lambda self: actions.append("close") or [],
+               b"parent": {b"parent": {b"layer_icons": {b"script_icons_beta": icons}}}}
+    game = {b"g_pc_gamepad": False, b"g_blackmarket": False, b"g_current_icon_is_settlement": True,
+            b"g_current_menu": 10, b"UI_CLICK_LEFT_DOWN": 4, b"current_jc_icon": 176,
+            b"CanMapExtract": lambda game, target: [int(target == 176)]}
+    for setting, value in ((b"g_pc_gamepad", True), (b"g_blackmarket", True),
+                           (b"g_current_icon_is_settlement", False), (b"current_jc_icon", 12), (None, None)):
+        current = game | ({setting: value} if setting else {})
+        registers = [None] * 15
+        registers[2] = objects
+        execute(show, registers, current, keys.additions)
+        assert frame[b"active"] == label[b"active"] == (setting is None)
+        registers[0], registers[1] = frame, 4
+        execute(click, registers, current, keys.additions, (objects, details))
+        assert actions == (["close", "extract"] if setting is None else [])
+
+
+verify_fast_travel()
+
+
 def verify_stock_zoom(asset):
     def mouse(script):
-        proto, additions, code, _ = tools["icon_mouse"](script)[0]
-        verify_clicks(proto.constants + additions, code[122:122 + len(code) - len(proto.code)])
+        proto, _, _, _ = tools["icon_mouse"](script, True)[0]
+        keys = Constants(proto)
+        click = tools["icon_click"](keys)
+        verify_clicks(proto.constants + keys.additions, click)
         return []
 
     patch_script(asset, tools["STOCK_ICON_MOUSE"], mouse)
@@ -345,6 +380,8 @@ def verify_stock_zoom(asset):
 
 
 if len(sys.argv) == 2:
-    patch_bundle(read_pda(Path(sys.argv[1])), verify_stock_zoom)
+    game = Path(sys.argv[1])
+    patch_bundle(read_pda(game), verify_stock_zoom)
+    assert tools["build"](game, None, tools["DEFAULTS"] | {"ShrinkIcons": 2})
     print("PASS: stock arrow and icon instructions in all six zoom and shrink combinations.")
-print("PASS: dots, location opacity, timing, wheel direction, cursor anchoring and native fallback.")
+print("PASS: dots, location opacity, timing, mouse controls and fast travel eligibility and dispatch.")

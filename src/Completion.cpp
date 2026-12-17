@@ -15,7 +15,7 @@ using Key = std::uint64_t;
 using Address = std::uintptr_t;
 using Keys = std::unordered_set<Key>;
 using maptools::Dot;
-enum class FactionItems { Never, Discovered, Always };
+enum class FactionItems { Never, Discovered, Always, WithSettlementTargets, Completed };
 constexpr size_t kCatalogSize = 5664;
 
 struct Entry
@@ -32,6 +32,7 @@ struct Progress
     Address base{}, liveHead{};
     unsigned liveCompleted{};
     std::unordered_map<DWORD, float> reveal;
+    std::unordered_set<DWORD> completedSettlements;
 };
 
 std::vector<Entry> LoadCatalog(const std::filesystem::path& file)
@@ -182,9 +183,7 @@ float Reveal(unsigned done, unsigned total, bool fog)
         return 0;
     if (!fog)
         return 1;
-    // Match GetSettlementPDAName's displayed percent so dots and icons crossfade together.
-    const float rounded = std::ceil(static_cast<float>(done) * 100.0f / static_cast<float>(total));
-    const float percent = std::trunc(rounded * 0.01f * 100.0f);
+    const float percent = static_cast<float>(done) * 100.0f / static_cast<float>(total);
     const float t = std::clamp((percent - 50) / 35, 0.0f, 1.0f);
     return t * t * (3 - 2 * t);
 }
@@ -215,7 +214,11 @@ bool ReadSettlements(Address icons, Address handler, bool strongholds, bool fog,
                 !Read<BYTE>(Read<Address>(handler + 0x18) + id * 0x28 + 8))
                 continue;
         }
-        progress.reveal[id] = Reveal(Read<WORD>(icon + 0x62), Read<WORD>(icon + 0x60), fog);
+        const auto done = Read<WORD>(icon + 0x62);
+        const auto total = Read<WORD>(icon + 0x60);
+        progress.reveal[id] = Reveal(done, total, fog);
+        if (total && done >= total)
+            progress.completedSettlements.insert(id);
     }
     return true;
 }
@@ -244,20 +247,26 @@ bool Snapshot(Address base, bool fog, bool showSAMs, Progress& progress)
 }
 
 std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress& progress, bool showSAMs = false,
-    FactionItems faction = FactionItems::Discovered)
+    FactionItems faction = FactionItems::Completed)
 {
     std::vector<maptools::Point> points;
     for (const auto& row : catalog)
     {
         const auto found = progress.reveal.find(row.settlement);
-        // Faction items do not count towards settlement completion.
-        const bool item = row.kind == 'F';
-        if (item)
+        const bool discovered = found != progress.reveal.end();
+        float opacity = discovered ? found->second : 0.0f;
+        if (row.kind == 'F')
         {
-            if (faction == FactionItems::Never || (faction == FactionItems::Discovered && found == progress.reveal.end()))
-                continue;
+            switch (faction)
+            {
+            case FactionItems::Never: opacity = 0; break;
+            case FactionItems::Discovered: opacity = discovered ? 1.0f : 0.0f; break;
+            case FactionItems::Always: opacity = 1; break;
+            case FactionItems::WithSettlementTargets: break;
+            case FactionItems::Completed: opacity = progress.completedSettlements.contains(row.settlement) ? 1.0f : 0.0f; break;
+            }
         }
-        else if (found == progress.reveal.end() || found->second <= 0)
+        if (opacity <= 0)
             continue;
         const Keys* completed;
         Dot kind;
@@ -283,7 +292,7 @@ std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress&
             ++progress.liveCompleted;
             continue;
         }
-        points.push_back({row.x, row.y, kind, item ? 1.0f : found->second, row.centerX, row.centerY});
+        points.push_back({row.x, row.y, kind, opacity, row.centerX, row.centerY});
     }
     return points;
 }
@@ -302,9 +311,10 @@ std::vector<maptools::Point> maptools::Remaining(unsigned& liveCompleted) noexce
         static const auto catalog = LoadCatalog(game / L"JC2PanauMapTools" / L"settlements.csv");
         const auto ini = game / L"JC2PanauMapTools.ini";
         const bool fog = GetPrivateProfileIntW(L"Map", L"FogOfWar", 1, ini.c_str()) != 0;
-        const bool showSAMs = GetPrivateProfileIntW(L"Map", L"ShowSAMs", 0, ini.c_str()) != 0;
-        const auto mode = GetPrivateProfileIntW(L"Map", L"FactionItems", 1, ini.c_str());
-        const auto faction = mode <= 2 ? static_cast<FactionItems>(mode) : FactionItems::Discovered;
+        const bool showSAMs = GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, ini.c_str()) != 0;
+        const auto mode = GetPrivateProfileIntW(L"Map", L"FactionItems", static_cast<int>(FactionItems::Completed), ini.c_str());
+        const auto faction = mode <= static_cast<unsigned>(FactionItems::Completed) ?
+            static_cast<FactionItems>(mode) : FactionItems::Completed;
         Progress progress;
         if (catalog.empty() || !Snapshot(reinterpret_cast<Address>(GetModuleHandleW(nullptr)), fog, showSAMs, progress))
             return {};
@@ -348,6 +358,24 @@ void maptools::VisibleMarkers::Select(const std::vector<Point>& candidates, floa
             [&](const auto& a, const auto& b) { return distance(a) < distance(b); });
         points.resize(maxDots);
     }
+}
+
+const maptools::Point* maptools::VisibleMarkers::Closest(float x, float y, float radius) const
+{
+    const Point* closest = nullptr;
+    float limit = radius * radius;
+    for (const auto& point : points)
+    {
+        const float dx = point.x - x;
+        const float dy = point.y - y;
+        const float distance = dx * dx + dy * dy;
+        if (distance < limit)
+        {
+            closest = &point;
+            limit = distance;
+        }
+    }
+    return closest;
 }
 
 float maptools::VisibleMarkers::Opacity(float iconX, float iconY)
