@@ -46,6 +46,8 @@ wchar_t logPath[MAX_PATH];
 bool radarEnabled;
 bool snapToDots;
 bool preciseHover;
+bool fastTravel;
+bool rooftopMarkers;
 std::mutex waypointLock;
 bool waypointNeedsSurface;
 float waypointX, waypointZ;
@@ -66,6 +68,17 @@ void Configure()
     radarEnabled = GetPrivateProfileIntW(L"Map", L"RadarDots", 1, file) == 1;
     snapToDots = GetPrivateProfileIntW(L"Map", L"SnapToDots", 0, file) != 0;
     preciseHover = GetPrivateProfileIntW(L"Map", L"PreciseHover", 1, file) != 0;
+    const auto optIn = [&](const wchar_t* key, const wchar_t* option) {
+        wchar_t separate[MAX_PATH];
+        const auto folderLength = static_cast<size_t>(name - file);
+        std::wmemcpy(separate, file, folderLength);
+        int fallback = 0;
+        if (!wcscpy_s(separate + folderLength, MAX_PATH - folderLength, option))
+            fallback = GetPrivateProfileIntW(L"Map", key, 0, separate) == 1;
+        return GetPrivateProfileIntW(L"Map", key, fallback, file) == 1;
+    };
+    fastTravel = optIn(L"FastTravel", L"JC2PanauMapTools\\FastTravel.ini");
+    rooftopMarkers = optIn(L"RooftopMarkers", L"JC2PanauMapTools\\RooftopMarkers.ini");
     if (!jc2::logging::Enabled(file, L"Map"))
         return;
     if (!wcscpy_s(name, space, L"JC2PanauMapTools.log"))
@@ -461,7 +474,7 @@ int __cdecl GetMapDelta(void* state)
 
 bool MapExtractionAllowed(float target)
 {
-    if (!(target >= 0 && target < 4096) || std::floor(target) != target)
+    if (!fastTravel || !(target >= 0 && target < 4096) || std::floor(target) != target)
         return false;
     __try
     {
@@ -547,10 +560,13 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     VirtualProtect(operand, sizeof(offset), protection, &ignored);
     FlushInstructionCache(GetCurrentProcess(), operand, sizeof(offset));
     Log("Installed the map marker callback.");
-    const bool waypointSurface = InstallWaypointSurface();
-    Log(waypointSurface ? "Installed GPS surface placement." : "Could not install GPS surface placement.");
-    if (waypointSurface && !jc2::WatchWindow("PanauMapTools::CheckWaypointSurface", CheckWaypointSurface, 500))
-        Log("Could not schedule GPS surface updates for distant markers.");
+    if (rooftopMarkers)
+    {
+        const bool waypointSurface = InstallWaypointSurface();
+        Log(waypointSurface ? "Installed GPS surface placement." : "Could not install GPS surface placement.");
+        if (waypointSurface && !jc2::WatchWindow("PanauMapTools::CheckWaypointSurface", CheckWaypointSurface, 500))
+            Log("Could not schedule GPS surface updates for distant markers.");
+    }
     if (radarEnabled)
         jc2::QueueStartup("PanauMapTools::InstallRadar", InstallRadar, logPath);
 }

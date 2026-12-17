@@ -70,7 +70,7 @@ bool maptools::Radar::Place(unsigned screenWidth, unsigned screenHeight, jc2::Pl
 unsigned maptools::Radar::Paint(const std::vector<Point>& points, Pixels& pixels) const
 {
     constexpr float half = side * 0.5f;
-    constexpr unsigned colors[] = {0xff3333, 0xffffff, 0xc030ff, 0x10ff40};
+    constexpr unsigned colors[] = {0xff3333, 0x10ff40, 0xc030ff, 0x58ffee};
     pixels.fill(0);
     unsigned count = 0;
     for (const auto& point : points)

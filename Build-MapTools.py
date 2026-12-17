@@ -402,6 +402,14 @@ def cursor_zoom(keys):
     return [jump(len(code) - pc - 1) if word == jump(0) else word for pc, word in enumerate(code)]
 
 
+def hide_stock_faction_icons(proto):
+    keys = Constants(proto)
+    if proto.code[331] != abc("GETTABLE", 29, 1, 250 + keys.index(b"icon_type")):
+        raise ValueError("Stock PDA icon table changed")
+    code = [keys.load(36, 13), abc("EQ", 0, 20, 36), jump(1), keys.load(20, 0)]
+    return proto, keys.additions, insert(proto.code, 331, code), 38
+
+
 def map_controls(root, settings):
     import completion_dots
 
@@ -447,7 +455,7 @@ def map_controls(root, settings):
         code[45] = abc("SETTABLE", 1, 250 + keys.index(b"zoom_in_max"), 3)
         code = insert(code, 45, [keys.load(3, CLOSE_Z)])
     changes.append((setup, keys.additions, code, 39))
-    return changes + [snap_waypoint(root.children[20])]
+    return changes + [snap_waypoint(root.children[20]), hide_stock_faction_icons(root.children[5])]
 
 
 def build(game, source, settings):

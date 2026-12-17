@@ -33,28 +33,18 @@ def catalog(source):
     centers = {s.get("id"): (s.attrib["x"], s.attrib["y"]) for s in table.findall("settlement")}
     owners = {int(i.get("iid"), 16): s.get("id") for s in table.findall("settlementitems") for i in s}
     rows = []
-    faction_items = set()
     for source_name, kind in (("ResourceItemHandler", "R"), ("SaveBitStorage", "B"), ("TriggerSaveHandler", "T")):
         tree = ElementTree.parse(source / (source_name + ".xml"))
         for oid, item in items(tree.getroot()):
             iid = int(item["iid"], 16)
             inverted = item.get("set") in ("true", "1")
-            if oid == 0xFF07CBB3:
-                if not inverted or iid in owners:
-                    raise ValueError("Unexpected faction item")
-                faction_items.add(iid)
-                state = "F"
-                px, py = float(item["x"]), float(item["y"])
-                owner = min(centers, key=lambda key: (float(centers[key][0]) - px) ** 2 +
-                                                     (float(centers[key][1]) - py) ** 2)
-            elif iid in owners:
-                state = "I" if inverted else kind
-                owner = owners.pop(iid)
-            else:
+            if iid not in owners:
                 continue
+            state = "I" if inverted else kind
+            owner = owners.pop(iid)
             x, y = centers[owner]
             rows.append(f"{iid:08X}{oid:08X},{ids[owner]:08X},{state},{item['x']},{item['y']},{x},{y}\n")
-    if owners or len(faction_items) != 300 or len(rows) != 5664 or len(set(ids.values())) != 369:
+    if owners or len(rows) != 5364 or len(set(ids.values())) != 369:
         raise ValueError("Incomplete settlement catalog")
     return "".join(sorted(rows))
 

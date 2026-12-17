@@ -53,11 +53,11 @@ def setup(code, keys):
         load(15, 0), load(16, POOL_SIZE), load(17, 1),
         *loop(15, clone + tint(RED)),
         load(15, POOL_SIZE), load(16, POOL_SIZE * 2), load(17, 1),
-        *loop(15, clone),
+        *loop(15, clone + tint(GREEN)),
         load(15, POOL_SIZE * 2), load(16, POOL_SIZE * 3), load(17, 1),
         *loop(15, clone + tint(PURPLE)),
         load(15, POOL_SIZE * 3), load(16, POOL_SIZE * 4), load(17, 1),
-        *loop(15, clone + tint(GREEN)),
+        *loop(15, clone),
     ]
     return insert(code, 690, pool)
 
@@ -72,7 +72,7 @@ def update(code, keys, scale=()):
         abc("MOVE", 29, 14), abc("MOVE", 30, 15), abc("MOVE", 31, 18),
         abc("MOVE", 32, 19), abc("MOVE", 33, 20), abc("CALL", 26, 8, 2),
     ]
-    # Brighten pale pickups during the crossfade without moving either endpoint.
+    # Brighten green pickups during the crossfade without moving either endpoint.
     brighten = [
         load(37, 99), abc("SUB", 37, 37, 36), load(38, 0.4 / 99),
         abc("MUL", 37, 37, 38), abc("MUL", 37, 37, 36), abc("ADD", 36, 36, 37),

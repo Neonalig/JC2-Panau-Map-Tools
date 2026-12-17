@@ -120,7 +120,7 @@ for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 20), (0,
         expected = index <= count and menu in (0, 11) and alpha < 99 and resource == (index + count) % 4
         assert dot[b"active"] == expected
         if expected:
-            assert dot[b"material"].get(b"diffuse") == ((255, 0, 0), None, (192, 48, 255), (16, 255, 64))[resource]
+            assert dot[b"material"].get(b"diffuse") == ((255, 0, 0), (16, 255, 64), (192, 48, 255), None)[resource]
             opacity = (99 - alpha) * 0.5
             if resource == 1:
                 assert opacity < dot[b"opacity"] <= 99

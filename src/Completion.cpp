@@ -16,7 +16,7 @@ using Address = std::uintptr_t;
 using Keys = std::unordered_set<Key>;
 using maptools::Dot;
 enum class FactionItems { Never, Discovered, Always, WithSettlementTargets, Completed };
-constexpr size_t kCatalogSize = 5664;
+constexpr size_t kCatalogSize = 5364;
 
 struct Entry
 {
@@ -28,11 +28,15 @@ struct Entry
 
 struct Progress
 {
+    struct Center { DWORD id; float x, y; };
+    struct FactionMarker { float x, y; };
     Keys resources, triggers, bits, unset;
     Address base{}, liveHead{};
     unsigned liveCompleted{};
     std::unordered_map<DWORD, float> reveal;
     std::unordered_set<DWORD> completedSettlements;
+    std::vector<Center> centers;
+    std::vector<FactionMarker> factionMarkers;
 };
 
 std::vector<Entry> LoadCatalog(const std::filesystem::path& file)
@@ -200,25 +204,52 @@ bool ReadSettlements(Address icons, Address handler, bool strongholds, bool fog,
         if (!icon)
             continue;
         DWORD id;
+        bool discovered;
         if (strongholds)
         {
             const auto info = Read<Address>(icon + 8);
-            if (!info || Read<WORD>(info + 4) != 32 || (Read<DWORD>(icon + 0x30) & 0x24) != 0x24)
+            if (!info || Read<WORD>(info + 4) != 32)
                 continue;
             id = Read<DWORD>(icon + 0x20);
+            discovered = (Read<DWORD>(icon + 0x30) & 0x24) == 0x24;
         }
         else
         {
             id = Read<DWORD>(icon + 0x54);
-            if (id >= Read<DWORD>(handler + 0x14) || id > 4096 ||
-                !Read<BYTE>(Read<Address>(handler + 0x18) + id * 0x28 + 8))
+            if (id >= Read<DWORD>(handler + 0x14) || id > 4096)
                 continue;
+            discovered = Read<BYTE>(Read<Address>(handler + 0x18) + id * 0x28 + 8) != 0;
         }
+        progress.centers.push_back({id, Read<float>(icon + 0x10) + 16384, Read<float>(icon + 0x18) + 16384});
+        if (!discovered)
+            continue;
         const auto done = Read<WORD>(icon + 0x62);
         const auto total = Read<WORD>(icon + 0x60);
         progress.reveal[id] = Reveal(done, total, fog);
         if (total && done >= total)
             progress.completedSettlements.insert(id);
+    }
+    return true;
+}
+
+bool ReadFactionIcons(Address icons, Progress& progress)
+{
+    const auto start = Read<Address>(icons);
+    const auto end = Read<Address>(icons + 4);
+    if (end < start || end - start > 4096 * sizeof(Address) || (end - start) % sizeof(Address))
+        return false;
+    for (auto slot = start; slot < end; slot += sizeof(Address))
+    {
+        const auto icon = Read<Address>(slot);
+        const auto info = icon ? Read<Address>(icon + 8) : 0;
+        if (!info)
+            continue;
+        // GetIconInfo maps game icon kinds 8 through 10 to the faction marker.
+        const auto type = Read<WORD>(info + 4);
+        const auto flags = Read<DWORD>(icon + 0x30);
+        if (type < 8 || type > 10 || (flags & 0x25) != 0x24 || (Read<DWORD>(info + 0xC) & 4))
+            continue;
+        progress.factionMarkers.push_back({Read<float>(icon + 0x10) + 16384, Read<float>(icon + 0x18) + 16384});
     }
     return true;
 }
@@ -236,6 +267,8 @@ bool Snapshot(Address base, bool fog, bool showSAMs, Progress& progress)
         return save && map && handler &&
             ReadSettlements(map + 0x38, handler, false, fog, progress) &&
             ReadSettlements(map + 0x28, handler, true, fog, progress) &&
+            ReadFactionIcons(map + 0x38, progress) && ReadFactionIcons(map + 0x28, progress) &&
+            ReadFactionIcons(map + 0x48, progress) &&
             ReadTree(save + 0x228, false, progress.resources) &&
             (!showSAMs || ReadTree(save + 0x698 + 0x24, true, progress.triggers)) &&
             ReadBits(save + 0x30, progress);
@@ -246,33 +279,48 @@ bool Snapshot(Address base, bool fog, bool showSAMs, Progress& progress)
     }
 }
 
-std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress& progress, bool showSAMs = false,
-    FactionItems faction = FactionItems::Completed)
+void AddFactionItems(std::vector<maptools::Point>& points, const Progress& progress, FactionItems mode)
+{
+    if (mode == FactionItems::Never)
+        return;
+    for (const auto& marker : progress.factionMarkers)
+    {
+        if (mode == FactionItems::Always)
+        {
+            points.push_back({marker.x, marker.y, Dot::Faction, 1.0f, marker.x, marker.y});
+            continue;
+        }
+        const auto distance = [&](const Progress::Center& center) {
+            const float dx = center.x - marker.x;
+            const float dy = center.y - marker.y;
+            return dx * dx + dy * dy;
+        };
+        const auto owner = std::ranges::min_element(progress.centers, {}, distance);
+        if (owner == progress.centers.end())
+            continue;
+        const auto reveal = progress.reveal.find(owner->id);
+        if (reveal == progress.reveal.end())
+            continue;
+        const float opacity = mode == FactionItems::Discovered ? 1.0f :
+            mode == FactionItems::Completed ? (progress.completedSettlements.contains(owner->id) ? 1.0f : 0.0f) :
+            reveal->second;
+        if (opacity > 0.0f)
+            points.push_back({marker.x, marker.y, Dot::Faction, opacity, owner->x, owner->y});
+    }
+}
+
+std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress& progress, bool showSAMs = false)
 {
     std::vector<maptools::Point> points;
     for (const auto& row : catalog)
     {
         const auto found = progress.reveal.find(row.settlement);
-        const bool discovered = found != progress.reveal.end();
-        float opacity = discovered ? found->second : 0.0f;
-        if (row.kind == 'F')
-        {
-            switch (faction)
-            {
-            case FactionItems::Never: opacity = 0; break;
-            case FactionItems::Discovered: opacity = discovered ? 1.0f : 0.0f; break;
-            case FactionItems::Always: opacity = 1; break;
-            case FactionItems::WithSettlementTargets: break;
-            case FactionItems::Completed: opacity = progress.completedSettlements.contains(row.settlement) ? 1.0f : 0.0f; break;
-            }
-        }
-        if (opacity <= 0)
+        if (found == progress.reveal.end() || found->second <= 0)
             continue;
         const Keys* completed;
         Dot kind;
         switch (row.kind)
         {
-        case 'F': completed = &progress.unset; kind = Dot::Faction; break;
         case 'R': completed = &progress.resources; kind = Dot::Resource; break;
         case 'B': completed = &progress.bits; kind = Dot::Destructible; break;
         case 'I': completed = &progress.unset; kind = Dot::Destructible; break;
@@ -292,7 +340,7 @@ std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress&
             ++progress.liveCompleted;
             continue;
         }
-        points.push_back({row.x, row.y, kind, opacity, row.centerX, row.centerY});
+        points.push_back({row.x, row.y, kind, found->second, row.centerX, row.centerY});
     }
     return points;
 }
@@ -318,7 +366,8 @@ std::vector<maptools::Point> maptools::Remaining(unsigned& liveCompleted) noexce
         Progress progress;
         if (catalog.empty() || !Snapshot(reinterpret_cast<Address>(GetModuleHandleW(nullptr)), fog, showSAMs, progress))
             return {};
-        auto points = Filter(catalog, progress, showSAMs, faction);
+        auto points = Filter(catalog, progress, showSAMs);
+        AddFactionItems(points, progress, faction);
         liveCompleted = progress.liveCompleted;
         return points;
     }

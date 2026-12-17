@@ -59,14 +59,10 @@ bool CheckLiveObjects()
     Put(instance + 0x24, Key{42});
     Put(table + 0xac, 0x211d00u);
     const std::vector<Entry> rows{{42, 1, 'B', 0, 0}, {43, 1, 'R', 0, 0}};
-    const std::vector<Entry> faction{{42, 1, 'F', 0, 0}};
-    if (Filter(rows, progress).size() != 2 ||
-        !Filter(faction, progress, false, FactionItems::Always).empty() || progress.liveCompleted != 1)
+    if (Filter(rows, progress).size() != 2)
         return false;
     object[0x30] = 0x20;
     progress.liveCompleted = 0;
-    if (Filter(faction, progress, false, FactionItems::Always).size() != 1)
-        return false;
     const auto points = Filter(rows, progress);
     if (points.size() != 1 || points[0].kind != Dot::Resource || progress.liveCompleted != 1)
         return false;
@@ -83,14 +79,38 @@ bool CheckFactionItems()
 {
     Progress progress;
     constexpr DWORD residential = 176;
-    const std::vector<Entry> rows{{42, residential, 'F', 4, 5, 8, 9}};
-    if (!Filter(rows, progress).empty() || Filter(rows, progress, false, FactionItems::Always).size() != 1)
+    constexpr DWORD neighbor = 177;
+    BYTE icon[64]{}, info[16]{};
+    const auto row = reinterpret_cast<Address>(icon);
+    const auto details = reinterpret_cast<Address>(info);
+    Address icons[]{row};
+    Address list[]{reinterpret_cast<Address>(icons), reinterpret_cast<Address>(icons + 1)};
+    Put(row + 8, details);
+    Put(row + 0x10, 4.0f - 16384);
+    Put(row + 0x18, 5.0f - 16384);
+    Put(row + 0x30, 0x24u);
+    Put(details + 4, WORD{8});
+    if (!ReadFactionIcons(reinterpret_cast<Address>(list), progress) || progress.factionMarkers.size() != 1)
         return false;
-    for (const unsigned done : {49, 50, 51, 75, 100})
+    Put(row + 0x30, 0x25u);
+    if (!ReadFactionIcons(reinterpret_cast<Address>(list), progress) || progress.factionMarkers.size() != 1)
+        return false;
+
+    progress.centers = {{neighbor, 30, 40}, {residential, 8, 9}};
+    progress.reveal[neighbor] = 0;
+    progress.completedSettlements.insert(neighbor);
+    const auto markers = [&](FactionItems mode) {
+        std::vector<maptools::Point> points;
+        AddFactionItems(points, progress, mode);
+        return points;
+    };
+    if (!markers(FactionItems::Completed).empty() || markers(FactionItems::Always).size() != 1)
+        return false;
+    for (const unsigned done : {5, 49, 50, 51, 75, 100})
     {
         progress.reveal[residential] = Reveal(done, 100, true);
         const std::vector<Entry> targets{{43, residential, 'R', 4, 5, 8, 9}, {44, residential, 'B', 4, 5, 8, 9}};
-        const auto faction = Filter(rows, progress, false, FactionItems::WithSettlementTargets);
+        const auto faction = markers(FactionItems::WithSettlementTargets);
         const auto normal = Filter(targets, progress);
         if (normal.empty() != faction.empty() ||
             (done <= 50 && !faction.empty()) ||
@@ -99,24 +119,19 @@ bool CheckFactionItems()
             return false;
     }
     progress.reveal[residential] = Reveal(3, 4, true);
-    const auto faded = Filter(rows, progress, false, FactionItems::WithSettlementTargets);
-    if (!Filter(rows, progress).empty() || Filter(rows, progress, false, FactionItems::Discovered).size() != 1 ||
+    const auto faded = markers(FactionItems::WithSettlementTargets);
+    if (!markers(FactionItems::Completed).empty() || markers(FactionItems::Discovered).size() != 1 ||
         faded.size() != 1 || faded[0].opacity != progress.reveal[residential])
         return false;
     progress.reveal[residential] = Reveal(4, 4, true);
     progress.completedSettlements.insert(residential);
-    progress.bits.insert(42);
-    const auto points = Filter(rows, progress);
-    if (points.size() != 1 || points[0].kind != Dot::Faction || points[0].opacity != 1 ||
-        !Filter(rows, progress, false, FactionItems::Never).empty() ||
-        !Filter(rows, progress, false, FactionItems::WithSettlementTargets).empty())
+    const auto points = markers(FactionItems::Completed);
+    if (points.size() != 1 || points[0].kind != Dot::Faction || points[0].opacity != 1 || points[0].x != 4 ||
+        !markers(FactionItems::Never).empty() || !markers(FactionItems::WithSettlementTargets).empty())
         return false;
     maptools::VisibleMarkers visible;
     visible.Select(points, 4, 5, -2000, 1);
-    progress.bits.clear();
-    progress.unset.insert(42);
-    return visible.points.size() == 1 && visible.Opacity(8, 9) == 0 &&
-        Filter(rows, progress, false, FactionItems::Always).empty();
+    return visible.points.size() == 1 && visible.Opacity(8, 9) == 0;
 }
 
 bool CheckMarkerOwners()
@@ -181,16 +196,16 @@ bool CheckRadar()
     const std::vector<maptools::Point> points{
         {1832, 18384, Dot::Faction, 1}, {1384, 17936, Dot::Resource, 0.5f},
         {1384, 19280, Dot::Destructible, 1}, {1384, 18384, Dot::SAM, 0}};
-    if (view.Paint(points, pixels) != 2 || pixels[128 * 256 + 192] != 0xff10ff40 ||
-        pixels[64 * 256 + 128] != 0x80808080)
+    if (view.Paint(points, pixels) != 2 || pixels[128 * 256 + 192] != 0xff58ffee ||
+        pixels[64 * 256 + 128] != 0x80088020)
         return false;
     Put(ptr + 0x158, 0.5f);
     Put(ptr + 0x160, 0.f);
     Put(ptr + 0xd8, 0.25f);
     widget[0x94] = 128;
     if (!view.Read(widget) || view.range != 1792 || view.Paint(points, pixels) != 3 ||
-        pixels[128 * 256 + 192] || pixels[160 * 256 + 128] != 0x80088020 ||
-        pixels[128 * 256 + 160] != 0x40404040 || pixels[128 * 256 + 64] != 0x80801919)
+        pixels[128 * 256 + 192] || pixels[160 * 256 + 128] != 0x802c8077 ||
+        pixels[128 * 256 + 160] != 0x40044010 || pixels[128 * 256 + 64] != 0x80801919)
         return false;
     widget[0x94] = 0;
     if (view.Read(widget))
@@ -241,23 +256,18 @@ int main(int argc, char** argv)
     if (argc != 2 || !LoadCatalog("missing.csv").empty())
         return 1;
     const auto catalog = LoadCatalog(argv[1]);
-    if (catalog.size() != 5664)
+    if (catalog.size() != 5364)
         return 1;
-    unsigned pickups = 0, factionItems = 0, nearest = 0;
+    unsigned pickups = 0;
     for (const auto& row : catalog)
     {
         if ((row.kind == 'R') != (static_cast<DWORD>(row.key) == 0x938A3A26u))
             return 6;
         pickups += row.kind == 'R';
-        if ((row.kind == 'F') != (static_cast<DWORD>(row.key) == 0xFF07CBB3u))
+        if (row.kind == 'F' || static_cast<DWORD>(row.key) == 0xFF07CBB3u)
             return 6;
-        factionItems += row.kind == 'F';
-        if ((row.key == 0x31350505FF07CBB3ULL && row.settlement == 393) ||
-            (row.key == 0x34104667FF07CBB3ULL && row.settlement == 26) ||
-            (row.key == 0x46942797FF07CBB3ULL && row.settlement == 142))
-            ++nearest;
     }
-    if (pickups != 2181 || factionItems != 300 || nearest != 3 || !CheckFactionItems())
+    if (pickups != 2181 || !CheckFactionItems())
         return 6;
     if (Reveal(0, 4, true) != 0 || Reveal(2, 4, true) != 0 || Reveal(3, 4, true) < 0.7f ||
         Reveal(4, 4, true) != 0 || Reveal(9, 10, true) != 1 || Reveal(0, 4, false) != 1 || Reveal(4, 4, false) != 0)
