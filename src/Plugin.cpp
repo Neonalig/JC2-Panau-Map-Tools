@@ -7,6 +7,7 @@
 #include "JC2Startup.h"
 #include "JC2Handlers.h"
 #include "JC2Workers.h"
+#include "JC2Settings.h"
 
 #include <Windows.h>
 #include <algorithm>
@@ -76,9 +77,12 @@ void Configure()
     const auto space = MAX_PATH - (name - file);
     if (wcscpy_s(name, space, L"JC2PanauMapTools.ini"))
         return;
-    radarEnabled = GetPrivateProfileIntW(L"Map", L"RadarDots", 1, file) == 1;
-    snapToDots = GetPrivateProfileIntW(L"Map", L"SnapToDots", 1, file) != 0;
-    preciseHover = GetPrivateProfileIntW(L"Map", L"PreciseHover", 1, file) != 0;
+    const auto game = std::filesystem::path(file).parent_path();
+    const auto config = jc2::SettingsFile(game, "jc2.panau-map-tools", L"JC2PanauMapTools.ini");
+    maptools::ConfigureCompletion(config);
+    radarEnabled = GetPrivateProfileIntW(L"Map", L"RadarDots", 1, config.c_str()) == 1;
+    snapToDots = GetPrivateProfileIntW(L"Map", L"SnapToDots", 1, config.c_str()) != 0;
+    preciseHover = GetPrivateProfileIntW(L"Map", L"PreciseHover", 1, config.c_str()) != 0;
     const auto enabled = [&](const wchar_t* key, const wchar_t* option) {
         wchar_t separate[MAX_PATH];
         const auto folderLength = static_cast<size_t>(name - file);
@@ -86,11 +90,11 @@ void Configure()
         int fallback = 1;
         if (!wcscpy_s(separate + folderLength, MAX_PATH - folderLength, option))
             fallback = GetPrivateProfileIntW(L"Map", key, 1, separate) == 1;
-        return GetPrivateProfileIntW(L"Map", key, fallback, file) == 1;
+        return GetPrivateProfileIntW(L"Map", key, fallback, config.c_str()) == 1;
     };
     fastTravel = enabled(L"FastTravel", L"JC2PanauMapTools\\FastTravel.ini");
     rooftopMarkers = enabled(L"RooftopMarkers", L"JC2PanauMapTools\\RooftopMarkers.ini");
-    if (!jc2::logging::Enabled(file, L"Map"))
+    if (!jc2::logging::Enabled(config.c_str(), L"Map"))
         return;
     if (!wcscpy_s(name, space, L"JC2PanauMapTools.log"))
         wcscpy_s(logPath, file);

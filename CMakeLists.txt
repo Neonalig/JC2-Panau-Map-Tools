@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(JC2PanauMapTools VERSION 0.1.26 LANGUAGES CXX)
+project(JC2PanauMapTools VERSION 0.1.33 LANGUAGES CXX)
 
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR "Build with MSVC for Win32.")
@@ -20,4 +20,5 @@ if(BUILD_TESTING)
     add_test(NAME CompletionDots COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/Verify-Dots.py")
 endif()
 install(TARGETS JC2PanauMapTools LIBRARY DESTINATION .)
-install(FILES INSTALL.md DESTINATION . RENAME JC2PanauMapTools-Install.md)
+include("${JC2_COMPOSITION_SDK}/JC2Settings.cmake")
+jc2_install_settings("${CMAKE_CURRENT_SOURCE_DIR}/jc2.panau-map-tools.jc2settings.json")

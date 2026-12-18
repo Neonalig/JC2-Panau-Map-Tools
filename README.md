@@ -2,11 +2,11 @@
 
 ![Panau Map Tools](artwork/cover.png)
 
-Pan at the screen edges and drag empty space on the PDA and beacon drop maps. Scroll to zoom toward the cursor and find remaining settlement resources, destruction targets and faction items. Choose cursor or center zoom, the zoom limit, frame rate fix, Fog of War and faction item visibility in Vortex or the INI.
+Pan at the screen edges and drag empty space on the PDA and beacon drop maps. Scroll to zoom toward the cursor and find remaining settlement resources, destruction targets and faction items. Configure the mod in JC2's Mods menu.
 
 [Install and test](INSTALL.md)
 
-Enable Radar Dots to show nearby targets on the minimap. Requires JC2 Asset Composition 0.7.15 or later.
+Enable Radar Dots to show nearby targets on the minimap. Requires JC2 Asset Composition 0.8.0 or later.
 
 ## Build
 

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <vector>
+#include <filesystem>
 
 namespace maptools
 {
@@ -42,4 +43,5 @@ struct MapClock
 };
 
 std::vector<Point> Remaining(unsigned& liveCompleted) noexcept;
+void ConfigureCompletion(const std::filesystem::path& config);
 }

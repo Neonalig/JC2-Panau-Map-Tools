@@ -1,9 +1,9 @@
 # Panau Map Tools
 
-Requires Steam Win32 Just Cause 2 and JC2 Asset Composition 0.7.18 or later.
+Requires Steam Win32 Just Cause 2 and JC2 Asset Composition 0.8.0 or later.
 
 1. Exit JC2. Disable older standalone and combined PDA packs. Move loose copies of `pda.blz` out of dropzone.
-2. Install JC2 Asset Composition and Panau Map Tools, choose map settings and deploy.
+2. Install JC2 Asset Composition and Panau Map Tools and deploy.
 3. Install Black Market Weapon Icons separately if wanted.
 
 To uninstall, disable Panau Map Tools and redeploy.
@@ -12,7 +12,9 @@ To uninstall, disable Panau Map Tools and redeploy.
 
 ## Settings
 
-Edit `JC2PanauMapTools.ini` beside `JustCause2.exe` with the game closed. Use 1 for on and 0 for off. Restart JC2 to apply changes.
+Open **Mods > Panau Map Tools** in the main or pause menu. Change options with Left and Right and accept the changes. Restore Defaults resets the mod's settings. Restart JC2 to apply changes.
+
+Previous INIs are imported when a profile has no saved settings. The game saves new settings under `JC2AssetComposition/config/<profile>/jc2.panau-map-tools.ini`.
 
 ```ini
 [Map]
@@ -45,13 +47,20 @@ FogOfWar=1
 - `SnapToDots=1` snaps GPS markers to nearby visible dots between map icons.
 - `FastTravel=1` enables extraction from eligible settlement details.
 - `RooftopMarkers=1` places GPS markers on top of static scenery and updates distant markers as scenery loads.
-- Vortex stores both travel choices under `JC2PanauMapTools/`. Explicit values in the root INI override those choices.
 - `ShrinkIcons` only applies past the original zoom limit. At full zoom, markers target 70% of their on-screen size at that limit. Choose 0 for None, 1 for Player or 2 for Everything, including dots and waypoints.
 - `CloserZoom` lets you zoom in three times as far as the original map. Fog of War always enables Closer Zoom.
 - `FogOfWar` reveals remaining targets above 50% location completion. Dots reach full brightness at 85%. Zoom in to fade the location icon and see the targets at their map positions.
 - With `FogOfWar=0`, discovered settlements show remaining targets even at 0% completion. With `CloserZoom=0`, zoom through the last 20% of the original range to reveal dots.
 
-Green collectible dots brighten faster than red destructible dots. The map shows up to 128 nearby dots at once. Only locations with visible settlement targets fade. Missions and races keep their icons. Preview builds always log. Release builds log only with `Logging=1`. Keep `JC2PanauMapTools.log` and `JC2AssetComposition.log` for troubleshooting.
+Green collectible dots brighten faster than red destructible dots. The map shows up to 128 nearby dots at once. Only locations with visible settlement targets fade. Missions and races keep their icons. Enable Diagnostic Logging in the Mods menu and restart to collect `JC2PanauMapTools.log` and `JC2AssetComposition.log` for troubleshooting.
+
+## Mods Menu Checks
+
+- Open Mods from the main menu and pause menu. Check mouse, keyboard and controller navigation.
+- Turn Fog of War off. Closer Zoom should appear. Choose a setting, leave the page and discard changes.
+- Reopen Panau Map Tools, change a setting and accept it. Restart JC2 and check the PDA.
+- Restore Defaults, exit the page and discard. Repeat and accept. Restart and check the defaults.
+- With Vortex extension 0.1.39 or later, deploy another profile and check its settings are independent.
 
 ## Gameplay Checks
 

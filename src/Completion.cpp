@@ -16,6 +16,10 @@ using Address = std::uintptr_t;
 using Keys = std::unordered_set<Key>;
 using maptools::Dot;
 enum class FactionItems { Never, Discovered, Always, WithSettlementTargets, Completed };
+struct CompletionSettings {
+    bool fog = true, showSAMs = true;
+    FactionItems faction = FactionItems::Completed;
+} completionSettings;
 constexpr size_t kCatalogSize = 5364;
 
 struct Entry
@@ -346,6 +350,14 @@ std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress&
 }
 }
 
+void maptools::ConfigureCompletion(const std::filesystem::path& config)
+{
+    completionSettings.fog = GetPrivateProfileIntW(L"Map", L"FogOfWar", 1, config.c_str()) != 0;
+    completionSettings.showSAMs = GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, config.c_str()) != 0;
+    const auto mode = GetPrivateProfileIntW(L"Map", L"FactionItems", static_cast<int>(FactionItems::Completed), config.c_str());
+    completionSettings.faction = mode <= static_cast<unsigned>(FactionItems::Completed) ? static_cast<FactionItems>(mode) : FactionItems::Completed;
+}
+
 std::vector<maptools::Point> maptools::Remaining(unsigned& liveCompleted) noexcept
 {
     liveCompleted = 0;
@@ -357,17 +369,11 @@ std::vector<maptools::Point> maptools::Remaining(unsigned& liveCompleted) noexce
             return {};
         const auto game = std::filesystem::path(path).parent_path();
         static const auto catalog = LoadCatalog(game / L"JC2PanauMapTools" / L"settlements.csv");
-        const auto ini = game / L"JC2PanauMapTools.ini";
-        const bool fog = GetPrivateProfileIntW(L"Map", L"FogOfWar", 1, ini.c_str()) != 0;
-        const bool showSAMs = GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, ini.c_str()) != 0;
-        const auto mode = GetPrivateProfileIntW(L"Map", L"FactionItems", static_cast<int>(FactionItems::Completed), ini.c_str());
-        const auto faction = mode <= static_cast<unsigned>(FactionItems::Completed) ?
-            static_cast<FactionItems>(mode) : FactionItems::Completed;
         Progress progress;
-        if (catalog.empty() || !Snapshot(reinterpret_cast<Address>(GetModuleHandleW(nullptr)), fog, showSAMs, progress))
+        if (catalog.empty() || !Snapshot(reinterpret_cast<Address>(GetModuleHandleW(nullptr)), completionSettings.fog, completionSettings.showSAMs, progress))
             return {};
-        auto points = Filter(catalog, progress, showSAMs);
-        AddFactionItems(points, progress, faction);
+        auto points = Filter(catalog, progress, completionSettings.showSAMs);
+        AddFactionItems(points, progress, completionSettings.faction);
         liveCompleted = progress.liveCompleted;
         return points;
     }
