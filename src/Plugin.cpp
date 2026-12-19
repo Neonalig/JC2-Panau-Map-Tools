@@ -11,6 +11,7 @@
 
 #include <Windows.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -478,6 +479,51 @@ bool ReadRadar(maptools::Radar& view, const BYTE* minimap)
     }
 }
 
+// TODO: Replace the heat timer with the stock radar state once the logged fields identify it.
+// The stock heat increase animation covers the radar without changing the minimap's visibility or alpha.
+bool HeatCoversRadar(const BYTE* minimap, ULONGLONG now)
+{
+    constexpr ULONGLONG animation = 3500;
+    static DWORD level = ~0u;
+    static ULONGLONG changed;
+    static std::array<DWORD, 6> previous{};
+    static ULONGLONG nextLog;
+    __try
+    {
+        const auto* heat = *reinterpret_cast<const BYTE* const*>(image + kHeat);
+        const auto* display = *reinterpret_cast<const BYTE* const*>(image + kHeatDisplay);
+        if (!heat)
+            return false;
+        const auto current = *reinterpret_cast<const DWORD*>(heat + 0x84);
+        if (level != ~0u && current != level)
+            changed = now;
+        level = current;
+        if (*logPath)
+        {
+            const std::array<DWORD, 6> state{current, heat[0x1C0], minimap[0x94],
+                display ? *reinterpret_cast<const DWORD*>(display + 0x0C) : ~0u,
+                display ? *reinterpret_cast<const DWORD*>(display + 0x5C) : ~0u,
+                display ? *reinterpret_cast<const DWORD*>(display + 0x10) : ~0u};
+            if (state != previous && now >= nextLog)
+            {
+                char message[256];
+                sprintf_s(message, "Heat %u, timer flag %u, timer %.2f, radar alpha %u. Heat display state %08X, flags %08X, "
+                    "field 10 %08X, field 24 %08X, byte 3C %u.", current, heat[0x1C0], *reinterpret_cast<const float*>(heat + 0x1BC),
+                    minimap[0x94], state[3], state[4], state[5],
+                    display ? *reinterpret_cast<const DWORD*>(display + 0x24) : ~0u, display ? display[0x3C] : 0u);
+                Log(message);
+                previous = state;
+                nextLog = now + 100;
+            }
+        }
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return false;
+    }
+    return changed && now - changed < animation;
+}
+
 void CaptureRadar(const BYTE* minimap)
 {
     static const bool subscribed = [] {
@@ -490,9 +536,10 @@ void CaptureRadar(const BYTE* minimap)
         return;
     // Only the game thread reads the save and minimap. Present receives an immutable snapshot.
     RadarFrame frame;
-    if (jc2::ReadGameplayState(image).Interactive() && ReadRadar(frame.view, minimap))
+    const auto now = GetTickCount64();
+    if (jc2::ReadGameplayState(image).Interactive() && !HeatCoversRadar(minimap, now) && ReadRadar(frame.view, minimap))
     {
-        frame.updated = GetTickCount64();
+        frame.updated = now;
         if (const auto completion = mapCompletion.load())
             frame.points = {completion, &completion->world};
     }
