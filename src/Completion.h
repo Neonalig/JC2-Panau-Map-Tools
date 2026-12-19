@@ -61,4 +61,7 @@ struct MapClock
 
 Targets Remaining() noexcept;
 void ConfigureCompletion(const std::filesystem::path& config);
+/// <summary>Rereads the FactionItems setting.</summary>
+/// <returns>True when the mode changed.</returns>
+bool ConfigureFactionItems(const std::filesystem::path& config);
 }

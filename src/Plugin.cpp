@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -45,6 +46,9 @@ constexpr DWORD kHeatDisplay = 0xD919B8;
 constexpr DWORD kRadarIconSite = 0x4FDCA1;
 constexpr DWORD kRadarIconHide = 0x4FDC74;
 constexpr DWORD kRadarIconKeep = 0x4FDCA6;
+constexpr DWORD kSignalSite = 0x584A14;
+constexpr DWORD kSignalResume = 0x584A1C;
+constexpr DWORD kSignalLimit = 0xEBC2E8;
 
 using Method = int(__cdecl*)(void*);
 using Register = void(__cdecl*)(void*, const char*, Method);
@@ -55,7 +59,8 @@ BYTE* image;
 LONG initialized;
 wchar_t logPath[MAX_PATH];
 bool radarEnabled;
-bool filterRadarIcons;
+std::filesystem::path settingsPath;
+std::atomic<bool> factionSignal{true};
 bool snapToDots;
 bool preciseHover;
 bool fastTravel;
@@ -105,8 +110,9 @@ void Configure()
     const auto game = std::filesystem::path(file).parent_path();
     const auto config = jc2::SettingsFile(game, "jc2.panau-map-tools", L"JC2PanauMapTools.ini");
     maptools::ConfigureCompletion(config);
+    settingsPath = config;
+    factionSignal = GetPrivateProfileIntW(L"Map", L"FactionSignal", 1, config.c_str()) != 0;
     radarEnabled = GetPrivateProfileIntW(L"Map", L"RadarDots", 1, config.c_str()) == 1;
-    filterRadarIcons = GetPrivateProfileIntW(L"Map", L"FactionItems", 4, config.c_str()) != 2;
     snapToDots = GetPrivateProfileIntW(L"Map", L"SnapToDots", 1, config.c_str()) != 0;
     preciseHover = GetPrivateProfileIntW(L"Map", L"PreciseHover", 1, config.c_str()) != 0;
     const auto enabled = [&](const wchar_t* key, const wchar_t* option) {
@@ -290,6 +296,25 @@ void CheckSnag(const MapCompletion& completion)
     Log(message);
 }
 
+/// <summary>Applies saved changes to the settings marked to apply on resume.</summary>
+/// <remarks>Game window thread only. Reads the settings file at most once a second.</remarks>
+void RefreshSettings(ULONGLONG now)
+{
+    static ULONGLONG nextRead{};
+    if (now < nextRead || settingsPath.empty())
+        return;
+    nextRead = now + 1000;
+    const bool faction = maptools::ConfigureFactionItems(settingsPath);
+    const bool signal = GetPrivateProfileIntW(L"Map", L"FactionSignal", 1, settingsPath.c_str()) != 0;
+    const bool signalChanged = factionSignal.exchange(signal) != signal;
+    if (!signalChanged && !faction)
+        return;
+    char message[160];
+    sprintf_s(message, "Applied saved settings: faction items %u, faction item signal %d.",
+        GetPrivateProfileIntW(L"Map", L"FactionItems", 4, settingsPath.c_str()), signal ? 1 : 0);
+    Log(message);
+}
+
 bool __cdecl PollMapState(const MSG*)
 {
     static ULONGLONG nextCompletion{};
@@ -297,6 +322,7 @@ bool __cdecl PollMapState(const MSG*)
         return true;
 
     const auto now = GetTickCount64();
+    RefreshSettings(now);
     if (now >= nextCompletion)
     {
         nextCompletion = now + (radarEnabled ? 500 : 1000);
@@ -427,6 +453,79 @@ bool InstallRadarIconFilter()
         !std::memcmp(image + (kRadarIconKeep - 0x400000), "\x8b\x46\x18\x8b\x4e\x08", 6) &&
         jc2::WriteGameplayPatches(image, sites, true, timing);
     Log(installed ? "Installed the radar faction item filter." : "Skipped the radar faction item filter. The radar icon loop changed.");
+    return installed;
+}
+
+float signalDistance;
+DWORD signalLimit, signalResume;
+
+/// <summary>Combines the stock collectible signal with the nearest visible faction item.</summary>
+/// <param name="player">Player world position.</param>
+/// <param name="stock">Squared distance to the nearest stock collectible, or FLT_MAX.</param>
+/// <returns>The squared distance the signal strength uses.</returns>
+float __cdecl SignalDistance(const float* player, float stock)
+{
+    float faction = FLT_MAX;
+    if (factionSignal)
+    {
+        // Faction points only include items the FactionItems setting shows.
+        if (const auto completion = mapCompletion.load(); completion && completion->valid)
+            for (const auto& point : completion->world)
+            {
+                if (point.kind != maptools::Dot::Faction)
+                    continue;
+                const float dx = point.x - 16384 - player[0];
+                const float dz = point.y - 16384 - player[2];
+                faction = std::min(faction, dx * dx + dz * dz);
+            }
+    }
+    const float used = std::min(stock, faction);
+    static ULONGLONG nextLog;
+    const auto now = GetTickCount64();
+    if (*logPath && now >= nextLog)
+    {
+        const auto metres = [](float squared) { return squared < FLT_MAX ? std::sqrt(squared) : -1.0f; };
+        char message[192];
+        sprintf_s(message, "Collectible signal distances: stock %.1f m, nearest faction item %.1f m, used %.1f m. -1 is none.",
+            metres(stock), metres(faction), metres(used));
+        Log(message);
+        nextLog = now + 2000;
+    }
+    return used;
+}
+
+// Replaces the reload of the search limit after the stock collectible scan. XMM1 holds the nearest squared distance.
+__declspec(naked) void SignalFilter()
+{
+    __asm
+    {
+        pushad
+        sub esp, 4
+        movss dword ptr [esp], xmm1
+        lea eax, [ebp - 0x10]
+        push eax
+        call SignalDistance
+        add esp, 8
+        fstp dword ptr [signalDistance]
+        popad
+        movss xmm1, dword ptr [signalDistance]
+        mov eax, dword ptr [signalLimit]
+        movss xmm0, dword ptr [eax]
+        jmp dword ptr [signalResume]
+    }
+}
+
+bool InstallSignalFilter()
+{
+    signalLimit = reinterpret_cast<DWORD>(image + (kSignalLimit - 0x400000));
+    signalResume = reinterpret_cast<DWORD>(image + (kSignalResume - 0x400000));
+    jc2::Patch sites[]{
+        {kSignalSite, reinterpret_cast<const void*>(&SignalFilter), 0xE9, {0xF3, 0x0F, 0x10, 0x05, 0xE8}, 5},
+    };
+    jc2::HookTiming timing;
+    const bool installed = !std::memcmp(image + (kSignalSite - 0x400000), "\xf3\x0f\x10\x05\xe8\xc2\xeb\x00\x33\xc0", 10) &&
+        jc2::WriteGameplayPatches(image, sites, true, timing);
+    Log(installed ? "Installed the faction item collectible signal." : "Skipped the faction item signal. The collectible scan changed.");
     return installed;
 }
 
@@ -850,6 +949,6 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     jc2::QueueStartup("PanauMapTools::WatchMapState", WatchMapState, logPath);
     if (radarEnabled)
         jc2::QueueStartup("PanauMapTools::InstallRadar", InstallRadar, logPath);
-    if (filterRadarIcons)
-        jc2::QueueStartup("PanauMapTools::InstallRadarIconFilter", InstallRadarIconFilter, logPath);
+    jc2::QueueStartup("PanauMapTools::InstallRadarIconFilter", InstallRadarIconFilter, logPath);
+    jc2::QueueStartup("PanauMapTools::InstallSignalFilter", InstallSignalFilter, logPath);
 }

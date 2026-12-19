@@ -362,8 +362,16 @@ void maptools::ConfigureCompletion(const std::filesystem::path& config)
 {
     completionSettings.fog = GetPrivateProfileIntW(L"Map", L"FogOfWar", 1, config.c_str()) != 0;
     completionSettings.showSAMs = GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, config.c_str()) != 0;
+    ConfigureFactionItems(config);
+}
+
+bool maptools::ConfigureFactionItems(const std::filesystem::path& config)
+{
     const auto mode = GetPrivateProfileIntW(L"Map", L"FactionItems", static_cast<int>(FactionItems::Completed), config.c_str());
-    completionSettings.faction = mode <= static_cast<unsigned>(FactionItems::Completed) ? static_cast<FactionItems>(mode) : FactionItems::Completed;
+    const auto faction = mode <= static_cast<unsigned>(FactionItems::Completed) ? static_cast<FactionItems>(mode) : FactionItems::Completed;
+    const bool changed = faction != completionSettings.faction;
+    completionSettings.faction = faction;
+    return changed;
 }
 
 std::uint64_t maptools::IconKey(float x, float z)
