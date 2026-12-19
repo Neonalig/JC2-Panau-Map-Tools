@@ -77,40 +77,13 @@ unsigned maptools::Radar::Paint(const std::vector<Point>& points, Pixels& pixels
     {
         const float dx = (point.x - x) / range;
         const float dz = (point.y - z) / range;
-        const float reach = std::sqrt(dx * dx + dz * dz);
-        if (!(point.opacity > 0) || !(reach < (point.kind == Dot::Faction ? rimLimit : rim)))
+        if (!(dx * dx + dz * dz < 0.93f * 0.93f && point.opacity > 0))
             continue;
+        const int cx = static_cast<int>(std::round(half + half * (cosine * dx - sine * dz)));
+        const int cy = static_cast<int>(std::round(half + half * (sine * dx + cosine * dz)));
         const auto opacity = static_cast<unsigned>(std::round(255 * alpha * std::min(point.opacity, 1.0f)));
         const auto fill = Color(colors[static_cast<unsigned>(point.kind)], opacity);
         const auto outline = Color(0x101010, opacity);
-        if (reach >= rim)
-        {
-            // Match the stock objective indicator: an arrow on the rim pointing at the target.
-            const float ux = (cosine * dx - sine * dz) / reach;
-            const float uy = (sine * dx + cosine * dz) / reach;
-            const float ax = half + half * rim * ux;
-            const float ay = half + half * rim * uy;
-            for (int row = -7; row <= 7; ++row)
-                for (int col = -7; col <= 7; ++col)
-                {
-                    const float px = std::round(ax) + col - ax;
-                    const float py = std::round(ay) + row - ay;
-                    const float along = px * ux + py * uy;
-                    const float across = std::abs(py * ux - px * uy);
-                    const float spread = (5.0f - along) * 0.6f;
-                    if (along > 6.5f || along < -4.5f || across > spread + 1.5f)
-                        continue;
-                    const int pxl = static_cast<int>(std::round(ax)) + col;
-                    const int pyl = static_cast<int>(std::round(ay)) + row;
-                    if (pxl < 0 || pyl < 0 || pxl >= static_cast<int>(side) || pyl >= static_cast<int>(side))
-                        continue;
-                    pixels[pyl * side + pxl] = along <= 5.0f && along >= -3.0f && across <= spread ? fill : outline;
-                }
-            ++count;
-            continue;
-        }
-        const int cx = static_cast<int>(std::round(half + half * (cosine * dx - sine * dz)));
-        const int cy = static_cast<int>(std::round(half + half * (sine * dx + cosine * dz)));
         for (int row = -4; row <= 4; ++row)
             for (int col = -4; col <= 4; ++col)
             {
