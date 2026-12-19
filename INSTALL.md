@@ -1,6 +1,6 @@
 # Panau Map Tools
 
-Requires Steam Win32 Just Cause 2 and JC2 Asset Composition 0.8.0 or later.
+Requires Steam Win32 Just Cause 2 and JC2 Asset Composition 0.11.0 or later.
 
 1. Exit JC2. Disable older standalone and combined PDA packs. Move loose copies of `pda.blz` out of dropzone.
 2. Install JC2 Asset Composition and Panau Map Tools and deploy.
@@ -12,7 +12,7 @@ To uninstall, disable Panau Map Tools and redeploy.
 
 ## Settings
 
-Open **Mods > Panau Map Tools** in the main or pause menu. Change options with Left and Right and accept the changes. Restore Defaults resets the mod's settings. Faction Items and Faction Item Signal apply when you resume. Restart JC2 to apply other changes.
+Open **Mods > Panau Map Tools** in the main or pause menu. Change options with Left and Right and accept the changes. Restore Defaults resets the mod's settings. Map Markers, Map Controls, Travel and Diagnostics settings apply when you resume, except Fog of War. Restart JC2 to apply Fog of War and the Map Zoom settings, Frame Rate Fix, Edge Pan and Drag Over Icons.
 
 Previous INIs are imported when a profile has no saved settings. The game saves new settings under `JC2AssetComposition/config/<profile>/jc2.panau-map-tools.ini`.
 
@@ -44,7 +44,7 @@ FogOfWar=1
 - `ShowSAMs=1` adds purple dots for SAM sites.
 - `FactionItems` controls the cyan markers for black boxes, drug drops and skulls. Map Tools reads their positions and state from the game and uses the nearest settlement's live progress. Choose 0 for Never, 1 for Discovered, 2 for Always, 3 to fade with settlement targets or 4 to reveal items at 100% completion. The stock radar icons for these items follow the same setting.
 - `FactionSignal=1` makes the stock collectible signal bars on the radar also rise near faction items that `FactionItems` shows.
-- `RadarDots=1` adds nearby dots to the gameplay radar. Uses the same Fog of War, faction and SAM settings. Requires JC2 Asset Composition 0.7.15 or later.
+- `RadarDots=1` adds nearby dots to the gameplay radar. Uses the same Fog of War, faction and SAM settings.
 - `PreciseHover=1` prefers the icon closest to the mouse when icons overlap.
 - `SnapToDots=1` snaps GPS markers to nearby visible dots between map icons, with the mouse or a controller. A snapped marker clears when its target is collected or destroyed.
 - `FastTravel=1` enables extraction from eligible settlement details.
@@ -54,13 +54,13 @@ FogOfWar=1
 - `FogOfWar` reveals remaining targets above 50% location completion. Dots reach full brightness at 85%. Zoom in to fade the location icon and see the targets at their map positions.
 - With `FogOfWar=0`, discovered settlements show remaining targets even at 0% completion. With `CloserZoom=0`, zoom through the last 20% of the original range to reveal dots.
 
-Green collectible dots brighten faster than red destructible dots. The map shows up to 128 nearby dots at once. Only locations with visible settlement targets fade. Missions and races keep their icons. Enable Diagnostic Logging in the Mods menu and restart to collect `JC2PanauMapTools.log` and `JC2AssetComposition.log` for troubleshooting.
+Green collectible dots brighten faster than red destructible dots. The map shows up to 128 nearby dots at once. Only locations with visible settlement targets fade. Missions and races keep their icons. Enable Diagnostic Logging in the Mods menu and resume to collect `JC2PanauMapTools.log` and `JC2AssetComposition.log` for troubleshooting.
 
 ## Mods Menu Checks
 
 - Open Mods from the main menu and pause menu. Check mouse, keyboard and controller navigation.
 - Turn Fog of War off. Closer Zoom should appear. Choose a setting, leave the page and discard changes.
-- Reopen Panau Map Tools, change a setting and accept it. Restart JC2 and check the PDA.
+- Reopen Panau Map Tools, change Cursor Zoom and accept it. Restart JC2 and check the PDA.
 - Restore Defaults, exit the page and discard. Repeat and accept. Restart and check the defaults.
 - With Vortex extension 0.1.39 or later, deploy another profile and check its settings are independent.
 
@@ -83,6 +83,10 @@ Green collectible dots brighten faster than red destructible dots. The map shows
 - With `FactionItems=4`, drive near a faction item in an unfinished settlement. Check the stock radar icon stays hidden until the settlement reaches 100%.
 - With `FactionItems=2`, approach a faction item away from other collectibles. Check the radar signal bars appear and rise as you get closer. Turn Faction Item Signal off in the pause menu, resume and check the bars disappear.
 - Change Faction Items in the pause menu and resume. Check the PDA dots and stock radar icons follow the new setting without a restart.
+- Turn Radar Dots off in the pause menu and resume. Check the dots leave the minimap within a second. Turn it back on and check they return.
+- Turn Show SAM Sites off in the pause menu and resume. Open the PDA and check the purple dots are gone. Turn it back on and check they return.
+- Turn Snap to Dots, Precise Hover, Fast Travel and Rooftop Markers off in the pause menu and resume. Check GPS markers no longer snap or sit on roofs, overlapping icons use stock selection and the Fast Travel button is hidden. Turn them back on and check each again.
+- Turn Diagnostic Logging on in the pause menu and resume. Check `JC2PanauMapTools.log` gains an "Applied saved settings" line and new entries. Turn it off and check the log stops growing.
 - Raise your heat. Check radar dots hide during the heat animation and return afterwards.
 - Enable Radar Dots. Compare a nearby target with the PDA. Rotate the camera and drive past the target. Check that dots stay aligned, disappear at the rim and hide when you pause. Check again after a resolution change. Collect the item and check the dot clears within a second.
 - Zoom in on a settlement above 85% completion. Check the settlement icon fades out and dots appear. Collect a resource or destroy a marked target. Reopen the PDA and check that dot is gone.

@@ -20,6 +20,7 @@
 #include <cwchar>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_set>
 #include <vector>
 
@@ -57,14 +58,15 @@ using PushNumber = void(__cdecl*)(void*, float);
 
 BYTE* image;
 LONG initialized;
-wchar_t logPath[MAX_PATH];
-bool radarEnabled;
-std::filesystem::path settingsPath;
+jc2::logging::Live mapLog;
+jc2::LiveSettings liveSettings{"jc2.panau-map-tools"};
+std::filesystem::path gameFolder;
+std::atomic<bool> radarEnabled{true};
 std::atomic<bool> factionSignal{true};
-bool snapToDots;
-bool preciseHover;
-bool fastTravel;
-bool rooftopMarkers;
+std::atomic<bool> snapToDots{true};
+std::atomic<bool> preciseHover{true};
+std::atomic<bool> fastTravel{true};
+std::atomic<bool> rooftopMarkers{true};
 std::mutex waypointLock;
 bool waypointNeedsSurface;
 bool mapGameplayReady;
@@ -94,47 +96,60 @@ Snag snag;
 
 std::atomic<std::shared_ptr<const MapCompletion>> mapCompletion;
 
+struct Settings
+{
+    bool radar, signal, snap, hover, travel, rooftop, logging;
+};
+
+std::filesystem::path SettingsPath()
+{
+    return jc2::SettingsFile(gameFolder, "jc2.panau-map-tools", L"JC2PanauMapTools.ini");
+}
+
+Settings ReadSettings(const std::filesystem::path& config)
+{
+    const auto read = [&](const wchar_t* key) { return GetPrivateProfileIntW(L"Map", key, 1, config.c_str()) == 1; };
+    // Older releases kept these two options in separate INIs.
+    const auto legacy = [&](const wchar_t* key, const wchar_t* option) {
+        const int fallback = GetPrivateProfileIntW(L"Map", key, 1, (gameFolder / option).c_str()) == 1;
+        return GetPrivateProfileIntW(L"Map", key, fallback, config.c_str()) == 1;
+    };
+    return {read(L"RadarDots"), GetPrivateProfileIntW(L"Map", L"FactionSignal", 1, config.c_str()) != 0,
+        GetPrivateProfileIntW(L"Map", L"SnapToDots", 1, config.c_str()) != 0,
+        GetPrivateProfileIntW(L"Map", L"PreciseHover", 1, config.c_str()) != 0,
+        legacy(L"FastTravel", L"JC2PanauMapTools\\FastTravel.ini"),
+        legacy(L"RooftopMarkers", L"JC2PanauMapTools\\RooftopMarkers.ini"),
+        jc2::logging::Enabled(config.c_str(), L"Map")};
+}
+
 void Configure()
 {
     wchar_t file[MAX_PATH];
     const auto length = GetModuleFileNameW(nullptr, file, MAX_PATH);
     if (!length || length >= MAX_PATH)
         return;
-    auto* name = std::wcsrchr(file, L'\\');
-    if (!name)
-        return;
-    ++name;
-    const auto space = MAX_PATH - (name - file);
-    if (wcscpy_s(name, space, L"JC2PanauMapTools.ini"))
-        return;
-    const auto game = std::filesystem::path(file).parent_path();
-    const auto config = jc2::SettingsFile(game, "jc2.panau-map-tools", L"JC2PanauMapTools.ini");
-    maptools::ConfigureCompletion(config);
-    settingsPath = config;
-    factionSignal = GetPrivateProfileIntW(L"Map", L"FactionSignal", 1, config.c_str()) != 0;
-    radarEnabled = GetPrivateProfileIntW(L"Map", L"RadarDots", 1, config.c_str()) == 1;
-    snapToDots = GetPrivateProfileIntW(L"Map", L"SnapToDots", 1, config.c_str()) != 0;
-    preciseHover = GetPrivateProfileIntW(L"Map", L"PreciseHover", 1, config.c_str()) != 0;
-    const auto enabled = [&](const wchar_t* key, const wchar_t* option) {
-        wchar_t separate[MAX_PATH];
-        const auto folderLength = static_cast<size_t>(name - file);
-        std::wmemcpy(separate, file, folderLength);
-        int fallback = 1;
-        if (!wcscpy_s(separate + folderLength, MAX_PATH - folderLength, option))
-            fallback = GetPrivateProfileIntW(L"Map", key, 1, separate) == 1;
-        return GetPrivateProfileIntW(L"Map", key, fallback, config.c_str()) == 1;
-    };
-    fastTravel = enabled(L"FastTravel", L"JC2PanauMapTools\\FastTravel.ini");
-    rooftopMarkers = enabled(L"RooftopMarkers", L"JC2PanauMapTools\\RooftopMarkers.ini");
-    if (!jc2::logging::Enabled(config.c_str(), L"Map"))
-        return;
-    if (!wcscpy_s(name, space, L"JC2PanauMapTools.log"))
-        wcscpy_s(logPath, file);
+    gameFolder = std::filesystem::path(file).parent_path();
+    const auto config = SettingsPath();
+    maptools::ConfigureFog(config);
+    maptools::ConfigureFilters(config);
+    const auto settings = ReadSettings(config);
+    radarEnabled = settings.radar;
+    factionSignal = settings.signal;
+    snapToDots = settings.snap;
+    preciseHover = settings.hover;
+    fastTravel = settings.travel;
+    rooftopMarkers = settings.rooftop;
+    mapLog.Begin((gameFolder / L"JC2PanauMapTools.log").c_str(), settings.logging);
 }
 
 void Log(const char* message)
 {
-    jc2::logging::Write(logPath, message);
+    mapLog.Write(message);
+}
+
+const wchar_t* StartupLog()
+{
+    return mapLog.Enabled() ? mapLog.Path() : nullptr;
 }
 
 bool WaypointSurface(float x, float z, float& altitude)
@@ -187,7 +202,7 @@ void __fastcall PlaceWaypoint(void* game, void*, float x, float z, float altitud
     const std::lock_guard lock(waypointLock);
     using Place = void(__thiscall*)(void*, float, float, float);
     reinterpret_cast<Place>(image + kPlaceWaypoint)(game, x, z, altitude);
-    waypointNeedsSurface = true;
+    waypointNeedsSurface = rooftopMarkers;
     waypointX = x;
     waypointZ = z;
 }
@@ -296,23 +311,38 @@ void CheckSnag(const MapCompletion& completion)
     Log(message);
 }
 
-/// <summary>Applies saved changes to the settings marked to apply on resume.</summary>
-/// <remarks>Game window thread only. Reads the settings file at most once a second.</remarks>
-void RefreshSettings(ULONGLONG now)
+/// <summary>Applies the settings saved in the Mods menu since the previous call.</summary>
+/// <remarks>Game window thread only, during gameplay. FogOfWar and the PDA bundle settings apply at startup.</remarks>
+void RefreshSettings()
 {
-    static ULONGLONG nextRead{};
-    if (now < nextRead || settingsPath.empty())
+    if (!liveSettings.Changed())
         return;
-    nextRead = now + 1000;
-    const bool faction = maptools::ConfigureFactionItems(settingsPath);
-    const bool signal = GetPrivateProfileIntW(L"Map", L"FactionSignal", 1, settingsPath.c_str()) != 0;
-    const bool signalChanged = factionSignal.exchange(signal) != signal;
-    if (!signalChanged && !faction)
-        return;
-    char message[160];
-    sprintf_s(message, "Applied saved settings: faction items %u, faction item signal %d.",
-        GetPrivateProfileIntW(L"Map", L"FactionItems", 4, settingsPath.c_str()), signal ? 1 : 0);
-    Log(message);
+    const auto config = SettingsPath();
+    const bool filters = maptools::ConfigureFilters(config);
+    const auto settings = ReadSettings(config);
+    std::string changes;
+    const auto apply = [&](std::atomic<bool>& value, bool next, const char* key) {
+        if (value.exchange(next) != next)
+            changes += std::string(changes.empty() ? "" : ", ") + key + "=" + (next ? "1" : "0");
+    };
+    apply(radarEnabled, settings.radar, "RadarDots");
+    apply(factionSignal, settings.signal, "FactionSignal");
+    apply(snapToDots, settings.snap, "SnapToDots");
+    apply(preciseHover, settings.hover, "PreciseHover");
+    apply(fastTravel, settings.travel, "FastTravel");
+    apply(rooftopMarkers, settings.rooftop, "RooftopMarkers");
+    if (filters)
+        changes += std::string(changes.empty() ? "" : ", ") + "FactionItems=" +
+            std::to_string(GetPrivateProfileIntW(L"Map", L"FactionItems", 4, config.c_str())) +
+            ", ShowSAMs=" + std::to_string(GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, config.c_str()));
+    const bool logging = mapLog.Enabled();
+    if (logging != settings.logging)
+        changes += std::string(changes.empty() ? "" : ", ") + "Logging=" + (settings.logging ? "1" : "0");
+    if (settings.logging)
+        mapLog.Enable(true);
+    if (!changes.empty())
+        Log(("Applied saved settings: " + changes + ".").c_str());
+    mapLog.Enable(settings.logging);
 }
 
 bool __cdecl PollMapState(const MSG*)
@@ -321,8 +351,8 @@ bool __cdecl PollMapState(const MSG*)
     if (!mapGameplayReady || !jc2::ReadGameplayState(image).Active())
         return true;
 
+    RefreshSettings();
     const auto now = GetTickCount64();
-    RefreshSettings(now);
     if (now >= nextCompletion)
     {
         nextCompletion = now + (radarEnabled ? 500 : 1000);
@@ -359,7 +389,7 @@ bool WatchMapState()
 {
     mapGameplayReady = jc2::WatchGameplay("PanauMapTools::MapState",
         [] { mapGameplayReady = false; return true; },
-        [] { mapGameplayReady = true; return true; }, logPath);
+        [] { mapGameplayReady = true; return true; }, StartupLog());
     return mapGameplayReady && jc2::WatchWindow("PanauMapTools::PollMapState", PollMapState, 500);
 }
 
@@ -409,7 +439,7 @@ bool __cdecl HideRadarIcon(const BYTE* icon)
     const bool hide = completion && completion->valid && !completion->shownFactionIcons.contains(key);
     ++(hide ? hidden : shown);
     const auto now = GetTickCount64();
-    if (*logPath && now >= nextLog)
+    if (mapLog.Enabled() && now >= nextLog)
     {
         char message[128];
         sprintf_s(message, "Radar faction item icons since the last report: %u shown, %u hidden.", shown, hidden);
@@ -482,7 +512,7 @@ float __cdecl SignalDistance(const float* player, float stock)
     const float used = std::min(stock, faction);
     static ULONGLONG nextLog;
     const auto now = GetTickCount64();
-    if (*logPath && now >= nextLog)
+    if (mapLog.Enabled() && now >= nextLog)
     {
         const auto metres = [](float squared) { return squared < FLT_MAX ? std::sqrt(squared) : -1.0f; };
         char message[192];
@@ -555,7 +585,7 @@ void __cdecl DrawRadar(const jc2::Canvas& canvas)
     const auto count = frame.view.Paint(*frame.points, pixels);
     const bool drawn = count && canvas.Draw(pixels.data(), frame.view.side, frame.view.side, ++revision, rect);
     static ULONGLONG nextLog{};
-    if (*logPath && now >= nextLog)
+    if (mapLog.Enabled() && now >= nextLog)
     {
         char message[224];
         sprintf_s(message, "Radar at (%d, %d), %ux%u. Map (%.1f, %.1f), range %.1f, axis (%.2f, %.2f). Drew %u of %zu dots.",
@@ -597,7 +627,7 @@ bool HeatCoversRadar(const BYTE* minimap, ULONGLONG now)
         if (level != ~0u && current != level)
             changed = now;
         level = current;
-        if (*logPath)
+        if (mapLog.Enabled())
         {
             const std::array<DWORD, 6> state{current, heat[0x1C0], minimap[0x94],
                 display ? *reinterpret_cast<const DWORD*>(display + 0x0C) : ~0u,
@@ -633,6 +663,12 @@ void CaptureRadar(const BYTE* minimap)
     }();
     if (!subscribed)
         return;
+    if (!radarEnabled)
+    {
+        const std::lock_guard lock(radarLock);
+        radar = {};
+        return;
+    }
     // Only the game thread reads the save and minimap. Present receives an immutable snapshot.
     RadarFrame frame;
     const auto now = GetTickCount64();
@@ -696,7 +732,7 @@ struct Markers
         const float aspect = width && height ? static_cast<float>(width) / static_cast<float>(height) : 16.0f / 9.0f;
         visible.Select(points, x, y, z, aspect);
         const auto now = GetTickCount64();
-        if (*logPath && now >= nextLog)
+        if (mapLog.Enabled() && now >= nextLog)
         {
             char message[256];
             const auto count = [&](maptools::Dot kind) {
@@ -760,7 +796,7 @@ int __cdecl GetMapPoint(void* state)
             const std::lock_guard lock(snagLock);
             snag = {point != nullptr, target.x, -target.y, target.kind, GetTickCount64()};
         }
-        if (*logPath)
+        if (mapLog.Enabled())
         {
             char message[256];
             if (point)
@@ -785,7 +821,7 @@ int __cdecl GetMapPoint(void* state)
         static std::atomic<ULONGLONG> nextTrace{};
         const auto now = GetTickCount64();
         auto next = nextTrace.load();
-        if (*logPath && now >= next && nextTrace.compare_exchange_strong(next, now + 1000))
+        if (mapLog.Enabled() && now >= next && nextTrace.compare_exchange_strong(next, now + 1000))
         {
             char message[128];
             sprintf_s(message, "Camera Z %.1f. Arrow scale requested %.3f, applied %.3f.",
@@ -941,14 +977,9 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     VirtualProtect(operand, sizeof(offset), protection, &ignored);
     FlushInstructionCache(GetCurrentProcess(), operand, sizeof(offset));
     Log("Installed the map marker callback.");
-    if (rooftopMarkers)
-    {
-        const bool waypointSurface = InstallWaypointSurface();
-        Log(waypointSurface ? "Installed GPS surface placement." : "Could not install GPS surface placement.");
-    }
-    jc2::QueueStartup("PanauMapTools::WatchMapState", WatchMapState, logPath);
-    if (radarEnabled)
-        jc2::QueueStartup("PanauMapTools::InstallRadar", InstallRadar, logPath);
-    jc2::QueueStartup("PanauMapTools::InstallRadarIconFilter", InstallRadarIconFilter, logPath);
-    jc2::QueueStartup("PanauMapTools::InstallSignalFilter", InstallSignalFilter, logPath);
+    Log(InstallWaypointSurface() ? "Installed GPS surface placement." : "Could not install GPS surface placement.");
+    jc2::QueueStartup("PanauMapTools::WatchMapState", WatchMapState, StartupLog());
+    jc2::QueueStartup("PanauMapTools::InstallRadar", InstallRadar, StartupLog());
+    jc2::QueueStartup("PanauMapTools::InstallRadarIconFilter", InstallRadarIconFilter, StartupLog());
+    jc2::QueueStartup("PanauMapTools::InstallSignalFilter", InstallSignalFilter, StartupLog());
 }

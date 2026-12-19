@@ -358,19 +358,19 @@ std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress&
 }
 }
 
-void maptools::ConfigureCompletion(const std::filesystem::path& config)
+void maptools::ConfigureFog(const std::filesystem::path& config)
 {
     completionSettings.fog = GetPrivateProfileIntW(L"Map", L"FogOfWar", 1, config.c_str()) != 0;
-    completionSettings.showSAMs = GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, config.c_str()) != 0;
-    ConfigureFactionItems(config);
 }
 
-bool maptools::ConfigureFactionItems(const std::filesystem::path& config)
+bool maptools::ConfigureFilters(const std::filesystem::path& config)
 {
     const auto mode = GetPrivateProfileIntW(L"Map", L"FactionItems", static_cast<int>(FactionItems::Completed), config.c_str());
     const auto faction = mode <= static_cast<unsigned>(FactionItems::Completed) ? static_cast<FactionItems>(mode) : FactionItems::Completed;
-    const bool changed = faction != completionSettings.faction;
+    const bool showSAMs = GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, config.c_str()) != 0;
+    const bool changed = faction != completionSettings.faction || showSAMs != completionSettings.showSAMs;
     completionSettings.faction = faction;
+    completionSettings.showSAMs = showSAMs;
     return changed;
 }
 

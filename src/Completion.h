@@ -60,8 +60,11 @@ struct MapClock
 };
 
 Targets Remaining() noexcept;
-void ConfigureCompletion(const std::filesystem::path& config);
-/// <summary>Rereads the FactionItems setting.</summary>
-/// <returns>True when the mode changed.</returns>
-bool ConfigureFactionItems(const std::filesystem::path& config);
+/// <summary>Reads the FogOfWar setting.</summary>
+/// <remarks>Startup only. The PDA bundle bakes in the matching zoom limits.</remarks>
+void ConfigureFog(const std::filesystem::path& config);
+/// <summary>Reads the FactionItems and ShowSAMs settings.</summary>
+/// <returns>True when either changed.</returns>
+/// <remarks>Call from the thread that calls Remaining.</remarks>
+bool ConfigureFilters(const std::filesystem::path& config);
 }
