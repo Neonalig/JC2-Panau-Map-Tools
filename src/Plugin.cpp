@@ -1,4 +1,5 @@
 #include "Completion.h"
+#include "GpsArrows.h"
 #include "Radar.h"
 #include "JC2Callbacks.h"
 #include "JC2Gameplay.h"
@@ -52,6 +53,13 @@ constexpr DWORD kRadarIconKeep = 0x4FDCA6;
 constexpr DWORD kSignalSite = 0x584A14;
 constexpr DWORD kSignalResume = 0x584A1C;
 constexpr DWORD kSignalLimit = 0xEBC2E8;
+constexpr DWORD kArrowUpdateSite = 0x602DCD;
+constexpr DWORD kArrowUpdate = 0x81E680;
+constexpr DWORD kArrowHide = 0x6ED8A0;
+constexpr DWORD kCreateArrows = 0x7DDDD0;
+constexpr DWORD kPlaceArrow = 0x7B5D30;
+constexpr DWORD kTintArrow = 0x7B93E0;
+constexpr DWORD kActivateObject = 0x878D40;
 
 using Method = int(__cdecl*)(void*);
 using Register = void(__cdecl*)(void*, const char*, Method);
@@ -69,6 +77,8 @@ std::atomic<bool> snapToDots{true};
 std::atomic<bool> preciseHover{true};
 std::atomic<bool> fastTravel{true};
 std::atomic<bool> rooftopMarkers{true};
+std::atomic<bool> wrongWayArrows{true};
+std::atomic<int> lookAheadSeconds{6};
 std::mutex waypointLock;
 bool waypointNeedsSurface;
 bool mapGameplayReady;
@@ -104,7 +114,8 @@ std::atomic<std::shared_ptr<const MapCompletion>> mapCompletion;
 
 struct Settings
 {
-    bool radar, signal, snap, hover, travel, rooftop, logging;
+    bool radar, signal, snap, hover, travel, rooftop, logging, wrongWay;
+    int lookAhead;
 };
 
 std::filesystem::path SettingsPath()
@@ -125,7 +136,9 @@ Settings ReadSettings(const std::filesystem::path& config)
         GetPrivateProfileIntW(L"Map", L"PreciseHover", 1, config.c_str()) != 0,
         legacy(L"FastTravel", L"JC2PanauMapTools\\FastTravel.ini"),
         legacy(L"RooftopMarkers", L"JC2PanauMapTools\\RooftopMarkers.ini"),
-        jc2::logging::Enabled(config.c_str(), L"Map")};
+        jc2::logging::Enabled(config.c_str(), L"Map"),
+        GetPrivateProfileIntW(L"Map", L"WrongWayArrows", 1, config.c_str()) != 0,
+        std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Map", L"GpsLookAhead", 6, config.c_str())), 0, 20)};
 }
 
 void Configure()
@@ -145,6 +158,8 @@ void Configure()
     preciseHover = settings.hover;
     fastTravel = settings.travel;
     rooftopMarkers = settings.rooftop;
+    wrongWayArrows = settings.wrongWay;
+    lookAheadSeconds = settings.lookAhead;
     mapLog.Begin((gameFolder / L"JC2PanauMapTools.log").c_str(), settings.logging);
 }
 
@@ -343,6 +358,9 @@ void RefreshSettings()
     apply(preciseHover, settings.hover, "PreciseHover");
     apply(fastTravel, settings.travel, "FastTravel");
     apply(rooftopMarkers, settings.rooftop, "RooftopMarkers");
+    apply(wrongWayArrows, settings.wrongWay, "WrongWayArrows");
+    if (lookAheadSeconds.exchange(settings.lookAhead) != settings.lookAhead)
+        changes += std::string(changes.empty() ? "" : ", ") + "GpsLookAhead=" + std::to_string(settings.lookAhead);
     if (filters)
         changes += std::string(changes.empty() ? "" : ", ") + "FactionItems=" +
             std::to_string(GetPrivateProfileIntW(L"Map", L"FactionItems", 4, config.c_str())) +
@@ -829,6 +847,454 @@ bool InstallRadar()
     return installed;
 }
 
+BYTE* Va(DWORD va)
+{
+    return image + (va - 0x400000);
+}
+
+// The route guide owns three 3D GPS arrow slots of 0x64 bytes from +0x80: near, 75 m back and 75 m on along the route.
+constexpr DWORD kGuideSlots = 0x80;
+constexpr DWORD kGuidePlayer = 0x58;
+constexpr DWORD kGuideState = 0x1CC;
+constexpr DWORD kGuideSize = 0x200;
+constexpr DWORD kSlotSize = 0x64;
+constexpr DWORD kSlotParameter = 0x08;
+constexpr DWORD kSlotSegment = 0x0C;
+constexpr DWORD kSlotForward = 0x30;
+constexpr DWORD kSlotPosition = 0x40;
+constexpr DWORD kSlotColour = 0x50;
+constexpr DWORD kSlotPlaced = 0x54;
+constexpr DWORD kSlotDistance = 0x58;
+constexpr DWORD kSlotPending = 0x5C;
+constexpr DWORD kSlotRetry = 0x60;
+constexpr DWORD kArrowPending = 0x80;
+constexpr DWORD kArrowState = 0xC0;
+constexpr DWORD kFadeIn = 0, kFadeOut = 1, kShown = 2, kHidden = 3;
+constexpr unsigned kExtraBlocks = 3;
+constexpr unsigned kExtraArrows = kExtraBlocks * 3;
+constexpr BYTE kOrange[4]{0xFF, 0x66, 0x00, 0xFF};
+constexpr BYTE kRed[4]{0xFF, 0x00, 0x00, 0xFF};
+
+struct ArrowSlot
+{
+    BYTE* arrow{};
+    float parameter{}, x{}, y{}, z{}, forwardX{}, forwardZ{};
+    DWORD segment{}, colour{};
+    bool placed{}, pending{};
+};
+
+bool ReadSlot(const BYTE* slot, ArrowSlot& out)
+{
+    __try
+    {
+        out.arrow = *reinterpret_cast<BYTE* const*>(slot);
+        out.parameter = *reinterpret_cast<const float*>(slot + kSlotParameter);
+        out.segment = *reinterpret_cast<const WORD*>(slot + kSlotSegment);
+        out.x = *reinterpret_cast<const float*>(slot + kSlotPosition);
+        out.y = *reinterpret_cast<const float*>(slot + kSlotPosition + 4);
+        out.z = *reinterpret_cast<const float*>(slot + kSlotPosition + 8);
+        // The arrow mesh points along its local -Z axis.
+        out.forwardX = -*reinterpret_cast<const float*>(slot + kSlotForward);
+        out.forwardZ = -*reinterpret_cast<const float*>(slot + kSlotForward + 8);
+        out.colour = *reinterpret_cast<const DWORD*>(slot + kSlotColour);
+        out.placed = slot[kSlotPlaced] != 0 && out.arrow;
+        out.pending = slot[kSlotPending] != 0;
+        return std::isfinite(out.x) && std::isfinite(out.z) && std::isfinite(out.forwardX) && std::isfinite(out.forwardZ);
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return false;
+    }
+}
+
+bool ReadGuide(const BYTE* guide, DWORD& state, float& x, float& z)
+{
+    __try
+    {
+        state = *reinterpret_cast<const DWORD*>(guide + kGuideState);
+        const auto* player = *reinterpret_cast<const BYTE* const*>(guide + kGuidePlayer);
+        if (!player)
+            return false;
+        x = *reinterpret_cast<const float*>(player + 0x18C);
+        z = *reinterpret_cast<const float*>(player + 0x194);
+        return std::isfinite(x) && std::isfinite(z);
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return false;
+    }
+}
+
+bool CreateArrows(BYTE* block)
+{
+    __try
+    {
+        using Create = void(__thiscall*)(BYTE*);
+        reinterpret_cast<Create>(Va(kCreateArrows))(block);
+        return true;
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return false;
+    }
+}
+
+/// <summary>Moves an arrow slot to a route position with the stock placement, which also sets the stock colour.</summary>
+/// <returns>True once placed. The game retries a failed placement a second later.</returns>
+bool PlaceArrow(BYTE* guide, float dt, BYTE* slot, DWORD segment, float parameter, float offset)
+{
+    __try
+    {
+        using Place = bool(__thiscall*)(BYTE*, float, BYTE*, DWORD, float, float);
+        return reinterpret_cast<Place>(Va(kPlaceArrow))(guide, dt, slot, segment, parameter, offset);
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return false;
+    }
+}
+
+void TintArrow(BYTE* arrow, const BYTE* colour)
+{
+    __try
+    {
+        using Tint = void(__thiscall*)(BYTE*, const BYTE*);
+        reinterpret_cast<Tint>(Va(kTintArrow))(arrow, colour);
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+    }
+}
+
+/// <summary>Fades an arrow in or out with its own state machine, keeping its placement.</summary>
+/// <returns>The arrow state afterwards, or -1 if unreadable.</returns>
+int ShowArrow(BYTE* arrow, bool shown)
+{
+    __try
+    {
+        auto& state = *reinterpret_cast<DWORD*>(arrow + kArrowState);
+        const bool moving = *reinterpret_cast<const float*>(arrow + kArrowPending) != FLT_MAX;
+        if (shown && state == kHidden)
+        {
+            state = kFadeIn;
+            using Activate = void(__thiscall*)(BYTE*);
+            reinterpret_cast<Activate>(Va(kActivateObject))(arrow);
+        }
+        else if (shown && state == kFadeOut && !moving)
+            state = kFadeIn;
+        else if (!shown && (state == kFadeIn || state == kShown))
+            state = kFadeOut;
+        return static_cast<int>(state);
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return -1;
+    }
+}
+
+/// <summary>Adds arrows beyond the stock pair within the look-ahead distance and turns arrows red when travelling against them.</summary>
+/// <remarks>Game thread only. The extra arrows come from the stock arrow factory and live for the session.</remarks>
+class GpsArrows
+{
+public:
+    void Update(BYTE* guide, float dt)
+    {
+        const auto now = GetTickCount64();
+        if (now - updated > 500)
+            wrongWay.Reset();
+        updated = now;
+        DWORD state;
+        float playerX, playerZ;
+        if (!ReadGuide(guide, state, playerX, playerZ))
+            return;
+        std::array<ArrowSlot, 3> stock{};
+        for (unsigned i = 0; i < 3; ++i)
+            if (!ReadSlot(guide + kGuideSlots + i * kSlotSize, stock[i]))
+                stock[i].placed = false;
+
+        const ArrowSlot* nearest = nullptr;
+        float best = FLT_MAX;
+        for (const auto& slot : stock)
+            if (slot.placed && !slot.pending)
+                if (const float distance = std::hypot(slot.x - playerX, slot.z - playerZ); distance < best)
+                {
+                    best = distance;
+                    nearest = &slot;
+                }
+        wrongWay.Update(playerX, playerZ, dt, nearest ? nearest->forwardX : 0.0f, nearest ? nearest->forwardZ : 0.0f);
+        const bool away = wrongWayArrows && wrongWay.Away();
+        if (away != tinted)
+        {
+            char message[160];
+            sprintf_s(message, "GPS arrows turned %s. Speed %.1f m/s, heading cosine %.2f, nearest arrow %.0f m.",
+                away ? "red for travel against the route" : "back to the stock colour", wrongWay.Speed(), wrongWay.Heading(),
+                nearest ? best : -1.0f);
+            Log(message);
+        }
+
+        const int seconds = lookAheadSeconds;
+        if (seconds > 0 && Ready())
+            Follow(guide, dt, stock, state, playerX, playerZ, static_cast<float>(seconds));
+        else
+            HideExtras();
+
+        Tint(stock, away);
+        tinted = away;
+        LogStatus(now, static_cast<float>(seconds));
+    }
+
+    /// <summary>Hides the extra arrows when the stock guide hides its own.</summary>
+    void Hide(const BYTE* guide)
+    {
+        DWORD state;
+        float x, z;
+        if (ReadGuide(guide, state, x, z) && state > 1)
+            return;
+        HideExtras();
+        wrongWay.Reset();
+    }
+
+private:
+    struct Extra
+    {
+        BYTE* slot{};
+        bool requested{}, eligible{}, shown{}, failed{};
+    };
+
+    std::array<Extra, kExtraArrows> extras{};
+    maptools::ArrowChain chain{kExtraArrows};
+    maptools::WrongWay wrongWay;
+    std::vector<std::size_t> moved;
+    const void* nearArrow{};
+    const void* aheadArrow{};
+    const void* behindArrow{};
+    DWORD anchorSegment{0xFFFF};
+    float anchorParameter{};
+    int direction{};
+    bool created{}, creationFailed{}, tinted{};
+    float range{}, speed{};
+    ULONGLONG updated{}, nextStatus{};
+
+    bool Ready()
+    {
+        if (created || creationFailed)
+            return created;
+        for (unsigned block = 0; block < kExtraBlocks; ++block)
+        {
+            auto* guide = new BYTE[kGuideSize]{};
+            if (!CreateArrows(guide))
+            {
+                creationFailed = true;
+                Log("Could not create the extra GPS arrows. GPS Look-Ahead keeps the stock arrows.");
+                return false;
+            }
+            for (unsigned i = 0; i < 3; ++i)
+            {
+                auto* slot = guide + kGuideSlots + i * kSlotSize;
+                *reinterpret_cast<WORD*>(slot + kSlotSegment) = 0xFFFF;
+                *reinterpret_cast<float*>(slot + kSlotDistance) = FLT_MAX;
+                extras[block * 3 + i].slot = slot;
+            }
+        }
+        created = true;
+        char message[96];
+        sprintf_s(message, "Created %u extra GPS arrows.", kExtraArrows);
+        Log(message);
+        return true;
+    }
+
+    void Follow(BYTE* guide, float dt, const std::array<ArrowSlot, 3>& stock, DWORD state, float playerX, float playerZ,
+        float seconds)
+    {
+        const auto& anchor = stock[0];
+        if (!anchor.placed || anchor.pending)
+            return;
+        // The stock places slot 1 at -75 m and slot 2 at +75 m in route order. Find which points to the destination.
+        if (const auto& next = stock[2]; next.placed && !next.pending)
+        {
+            const float dx = next.x - anchor.x, dz = next.z - anchor.z;
+            const float length = std::hypot(dx, dz);
+            const float facing = std::hypot(anchor.forwardX, anchor.forwardZ);
+            if (length > 20.0f && facing > 0.0f)
+            {
+                const int sign = dx * anchor.forwardX + dz * anchor.forwardZ > 0.0f ? 1 : -1;
+                if (sign != direction)
+                {
+                    char message[128];
+                    sprintf_s(message, "GPS route order runs %s the destination. Extra arrows use %+.0f m steps.",
+                        sign > 0 ? "toward" : "away from", sign * maptools::kArrowSpacing);
+                    Log(message);
+                    if (direction)
+                        nearArrow = nullptr;
+                    direction = sign;
+                }
+            }
+        }
+        if (!direction)
+            return;
+
+        const auto& ahead = direction > 0 ? stock[2] : stock[1];
+        const auto& behind = direction > 0 ? stock[1] : stock[2];
+        const bool anchorMoved = anchor.segment != anchorSegment || anchor.parameter != anchorParameter;
+        const auto step = maptools::Classify(anchor.arrow, nearArrow, aheadArrow, behindArrow, anchorMoved);
+        chain.Step(step, moved);
+        for (const auto index : moved)
+        {
+            auto* slot = extras[index].slot;
+            slot[kSlotPending] = 1;
+            *reinterpret_cast<float*>(slot + kSlotRetry) = 0.0f;
+            extras[index].requested = true;
+            extras[index].failed = false;
+        }
+        if (step != maptools::ChainStep::None)
+        {
+            char message[128];
+            sprintf_s(message, "GPS arrow chain %s. Placing %zu extra arrows.", step == maptools::ChainStep::Forward ?
+                "moved toward the destination" : step == maptools::ChainStep::Backward ? "moved back" : "reset", moved.size());
+            Log(message);
+        }
+        nearArrow = anchor.arrow;
+        aheadArrow = ahead.arrow;
+        behindArrow = behind.arrow;
+        anchorSegment = anchor.segment;
+        anchorParameter = anchor.parameter;
+
+        std::array<ArrowSlot, kExtraArrows> placed{};
+        for (std::size_t index = 0; index < kExtraArrows; ++index)
+        {
+            auto& extra = extras[index];
+            const auto position = chain.Position(index);
+            const float offset = direction * maptools::kArrowSpacing * static_cast<float>(position + 2);
+            if (extra.requested)
+            {
+                if (PlaceArrow(guide, dt, extra.slot, anchor.segment, anchor.parameter, offset))
+                    extra.requested = false;
+                else if (!extra.failed)
+                {
+                    extra.failed = true;
+                    char message[128];
+                    sprintf_s(message, "Could not place extra GPS arrow %zu at %+.0f m. The route may end sooner.", position, offset);
+                    Log(message);
+                }
+            }
+            if (!ReadSlot(extra.slot, placed[index]) || extra.requested)
+                placed[index].placed = false;
+        }
+
+        speed = wrongWay.Speed();
+        range = maptools::LookAhead(speed, seconds);
+        const bool active = state > 1 && ahead.placed;
+        for (const auto index : chain.Order())
+        {
+            auto& extra = extras[index];
+            const auto& slot = placed[index];
+            // Placements past the destination stack on the last arrow. Show one arrow per spot.
+            bool eligible = active && slot.placed;
+            const auto distinct = [&](const ArrowSlot& other) { return std::hypot(other.x - slot.x, other.z - slot.z) > 20.0f; };
+            eligible = eligible && distinct(anchor) && distinct(ahead);
+            for (const auto earlier : chain.Order())
+            {
+                if (earlier == index)
+                    break;
+                eligible = eligible && (!placed[earlier].placed || distinct(placed[earlier]));
+            }
+            extra.eligible = eligible;
+            const float distance = std::hypot(slot.x - playerX, slot.z - playerZ);
+            const bool shown = eligible && distance <= range + (extra.shown ? 25.0f : 0.0f);
+            if (ShowArrow(slot.arrow, shown) >= 0)
+                extra.shown = shown;
+        }
+    }
+
+    void HideExtras()
+    {
+        for (auto& extra : extras)
+        {
+            if (!extra.slot || !extra.shown)
+                continue;
+            ArrowSlot slot;
+            if (ReadSlot(extra.slot, slot) && slot.arrow && ShowArrow(slot.arrow, false) >= 0)
+                extra.shown = false;
+        }
+    }
+
+    void Tint(const std::array<ArrowSlot, 3>& stock, bool away)
+    {
+        if (!away && !tinted)
+            return;
+        const auto apply = [&](const ArrowSlot& slot) {
+            // Colour 2 marks the destination and stays green.
+            if (slot.placed && slot.colour != 2)
+                TintArrow(slot.arrow, away ? kRed : kOrange);
+        };
+        for (const auto& slot : stock)
+            apply(slot);
+        for (const auto& extra : extras)
+        {
+            ArrowSlot slot;
+            if (extra.slot && ReadSlot(extra.slot, slot))
+                apply(slot);
+        }
+    }
+
+    void LogStatus(ULONGLONG now, float seconds)
+    {
+        if (!mapLog.Enabled() || now < nextStatus)
+            return;
+        nextStatus = now + 5000;
+        unsigned shown = 0, eligible = 0;
+        for (const auto& extra : extras)
+        {
+            shown += extra.shown;
+            eligible += extra.eligible;
+        }
+        char message[224];
+        sprintf_s(message, "GPS arrows: look-ahead %.0f s, %.0f m at %.1f m/s. %u of %u extra arrows shown, %u placed ahead. "
+            "Heading cosine %.2f, %s.", seconds, range, speed, shown, kExtraArrows, eligible, wrongWay.Heading(),
+            wrongWay.Away() ? "against the route" : "along the route");
+        Log(message);
+    }
+};
+
+GpsArrows gpsArrows;
+
+void __fastcall UpdateGpsArrows(BYTE* guide, void*, float dt, void* position)
+{
+    using Update = void(__thiscall*)(BYTE*, float, void*);
+    reinterpret_cast<Update>(Va(kArrowUpdate))(guide, dt, position);
+    const jc2::HandlerScope handler("PanauMapTools::UpdateGpsArrows");
+    try
+    {
+        gpsArrows.Update(guide, dt);
+    }
+    catch (...)
+    {
+        Log("Could not update the GPS arrows.");
+    }
+}
+
+void __fastcall HideGpsArrows(BYTE* guide)
+{
+    using Hide = void(__thiscall*)(BYTE*);
+    reinterpret_cast<Hide>(Va(kArrowHide))(guide);
+    const jc2::HandlerScope handler("PanauMapTools::HideGpsArrows");
+    gpsArrows.Hide(guide);
+}
+
+bool InstallGpsArrows()
+{
+    jc2::Patch sites[]{
+        {kArrowUpdateSite, reinterpret_cast<const void*>(&UpdateGpsArrows), 0xE8, {0xE8, 0xAE, 0xB8, 0x21, 0x00}, 5},
+        {0x540566, reinterpret_cast<const void*>(&HideGpsArrows), 0xE8, {0xE8, 0x35, 0xD3, 0x1A, 0x00}, 5},
+        {0x540597, reinterpret_cast<const void*>(&HideGpsArrows), 0xE8, {0xE8, 0x04, 0xD3, 0x1A, 0x00}, 5},
+        {0x5405B9, reinterpret_cast<const void*>(&HideGpsArrows), 0xE8, {0xE8, 0xE2, 0xD2, 0x1A, 0x00}, 5},
+    };
+    jc2::HookTiming timing;
+    const bool installed = jc2::WriteGameplayPatches(image, sites, true, timing);
+    Log(installed ? "Installed the GPS arrow hooks." : "Could not install the GPS arrow hooks.");
+    return installed;
+}
+
 struct Markers
 {
     maptools::VisibleMarkers visible;
@@ -1116,4 +1582,5 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     jc2::QueueStartup("PanauMapTools::InstallRadar", InstallRadar, StartupLog());
     jc2::QueueStartup("PanauMapTools::InstallRadarIconFilter", InstallRadarIconFilter, StartupLog());
     jc2::QueueStartup("PanauMapTools::InstallSignalFilter", InstallSignalFilter, StartupLog());
+    jc2::QueueStartup("PanauMapTools::InstallGpsArrows", InstallGpsArrows, StartupLog());
 }

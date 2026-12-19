@@ -33,6 +33,8 @@ ObjectiveMarkers=1
 RadarDots=1
 FastTravel=1
 RooftopMarkers=1
+WrongWayArrows=1
+GpsLookAhead=6
 SnapToDots=1
 PreciseHover=1
 FrameRateFix=1
@@ -57,6 +59,8 @@ FogOfWar=1
 - `SnapToDots=1` snaps GPS markers to the visible dot under the pointer between map icons, with the mouse or a controller. Faint dots are skipped. A snapped marker clears when its target is collected or destroyed.
 - `FastTravel=1` enables extraction from eligible settlement details.
 - `RooftopMarkers=1` places GPS markers on top of static scenery and updates distant markers as scenery loads.
+- `WrongWayArrows=1` turns the orange 3D GPS arrows red while you travel against them at 11 km/h or more. The green destination arrow stays green.
+- `GpsLookAhead` shows extra 3D GPS arrows at the stock 75 m spacing up to the distance covered in that many seconds, at least 120 m and at most 750 m. Choose 0 for the stock two arrows, 4, 6 or 10.
 - `ShrinkIcons` only applies past the original zoom limit. At full zoom, markers target 70% of their on-screen size at that limit. Choose 0 for None, 1 for Player or 2 for Everything, including dots and waypoints.
 - `CloserZoom` lets you zoom in three times as far as the original map. Fog of War always enables Closer Zoom.
 - `FogOfWar` reveals remaining targets above 50% location completion. Dots reach full brightness at 85%. Zoom in to fade the location icon and see the targets at their map positions.
@@ -108,4 +112,9 @@ Green collectible dots brighten faster than red destructible dots. The map shows
 - Compare wheel ticks and hold edge pan for one second at 60 FPS and high FPS. Check an industrial site near a race. Only the site should fade.
 - Compare a settlement below 50% with one at 100%. Both settlement icons should remain visible at maximum zoom.
 - Repeat on the beacon drop map. Check the Black Market opens.
+- Place a GPS marker 2 km away along a road. Drive toward it at 50 km/h and check two or three arrows show ahead. Speed up past 150 km/h and check more arrows appear further ahead, 75 m apart, and fade in before you reach them. Slow down and check the far arrows fade out.
+- Drive past a turn on the GPS route, then turn around and drive back. Check the arrows turn red within a second of heading against them and orange again once you turn back or stop. Check the green destination arrow stays green. If the arrows turn red while you follow them, send the "GPS route order" and "GPS arrows turned" log lines.
+- Drive to within 300 m of the marker and check no extra arrows stack past the green destination arrow.
+- With Diagnostic Logging on, send the "GPS arrows:" and "GPS arrow chain" lines from `JC2PanauMapTools.log` if arrows are missing, flicker or appear behind you.
+- Set GPS Look-Ahead to Stock and Wrong Way Arrows off in the pause menu and resume. Check only the stock two orange arrows show and they never turn red. Remove the GPS marker and check every arrow fades out.
 - Exit JC2. Set `CursorZoom=0`, `CloserZoom=0`, `InvertWheel=0`, `FrameRateFix=0` and `FogOfWar=0`. Restart and check centered zoom, the original zoom limit, timing and direction, and dots at a discovered settlement with 0% completion.
