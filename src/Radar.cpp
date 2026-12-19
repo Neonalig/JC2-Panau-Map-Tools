@@ -77,7 +77,8 @@ unsigned maptools::Radar::Paint(const std::vector<Point>& points, Pixels& pixels
     {
         const float dx = (point.x - x) / range;
         const float dz = (point.y - z) / range;
-        if (!(dx * dx + dz * dz < 0.93f * 0.93f && point.opacity > 0))
+        // The stock radar already draws mission objectives.
+        if (point.kind == Dot::Objective || !(dx * dx + dz * dz < 0.93f * 0.93f && point.opacity > 0))
             continue;
         const int cx = static_cast<int>(std::round(half + half * (cosine * dx - sine * dz)));
         const int cy = static_cast<int>(std::round(half + half * (sine * dx + cosine * dz)));

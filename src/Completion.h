@@ -7,7 +7,7 @@
 
 namespace maptools
 {
-enum class Dot { Destructible, Resource, SAM, Faction };
+enum class Dot { Destructible, Resource, SAM, Faction, Objective };
 
 struct Point
 {
@@ -15,8 +15,20 @@ struct Point
     Dot kind;
     float opacity;
     float centerX, centerY;
+    /// <summary>True when the point counts toward its settlement icon fade at centerX and centerY.</summary>
+    bool settlementTarget = true;
 
     void Center();
+};
+
+/// <summary>Map icons of one type and flag combination.</summary>
+struct IconGroup
+{
+    std::uint16_t type;
+    std::uint32_t iconFlags, infoFlags;
+    unsigned count;
+
+    bool operator==(const IconGroup&) const = default;
 };
 
 /// <summary>Remaining targets read from the save and the live map icons.</summary>
@@ -28,6 +40,10 @@ struct Targets
     std::vector<Point> factionItems;
     /// <summary>IconKey of each faction item icon that has a visible dot.</summary>
     std::unordered_set<std::uint64_t> shownFactionIcons;
+    /// <summary>Present map icons hidden from the PDA, grouped by type and flags.</summary>
+    std::vector<IconGroup> radarOnlyIcons;
+    /// <summary>Uncollected pickups outside every settlement, whatever the OutsideItems setting.</summary>
+    unsigned outsideRemaining{};
     unsigned liveCompleted{};
     bool valid{};
 };
@@ -47,7 +63,9 @@ struct VisibleMarkers
     std::vector<Point> points;
     Comparison nearest;
 
-    void Select(const std::vector<Point>& candidates, float x, float y, float z, float aspect);
+    /// <summary>Keeps the points in view, objectives first, up to the PDA dot pool size.</summary>
+    /// <param name="targets">False keeps objectives only.</param>
+    void Select(const std::vector<Point>& candidates, float x, float y, float z, float aspect, bool targets = true);
     const Point* Closest(float x, float y, float radius) const;
     float Opacity(float iconX, float iconY);
 };
@@ -63,8 +81,8 @@ Targets Remaining() noexcept;
 /// <summary>Reads the FogOfWar setting.</summary>
 /// <remarks>Startup only. The PDA bundle bakes in the matching zoom limits.</remarks>
 void ConfigureFog(const std::filesystem::path& config);
-/// <summary>Reads the FactionItems and ShowSAMs settings.</summary>
-/// <returns>True when either changed.</returns>
+/// <summary>Reads the FactionItems, OutsideItems, ObjectiveMarkers and ShowSAMs settings.</summary>
+/// <returns>True when any changed.</returns>
 /// <remarks>Call from the thread that calls Remaining.</remarks>
 bool ConfigureFilters(const std::filesystem::path& config);
 }

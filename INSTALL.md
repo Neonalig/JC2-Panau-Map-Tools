@@ -26,6 +26,8 @@ ShrinkIcons=2
 ShowSAMs=1
 FactionItems=4
 FactionSignal=1
+OutsideItems=4
+ObjectiveMarkers=1
 RadarDots=1
 FastTravel=1
 RooftopMarkers=1
@@ -43,6 +45,8 @@ FogOfWar=1
 - `FrameRateFix` uses elapsed time for panning and held controls. Wheel ticks and mouse drag distances use a fixed 60 FPS reference. Turn off to restore original timing.
 - `ShowSAMs=1` adds purple dots for SAM sites.
 - `FactionItems` controls the cyan markers for black boxes, drug drops and skulls. Map Tools reads their positions and state from the game and uses the nearest settlement's live progress. Choose 0 for Never, 1 for Discovered, 2 for Always, 3 to fade with settlement targets or 4 to reveal items at 100% completion. The stock radar icons for these items follow the same setting.
+- `OutsideItems` controls green dots for weapon, armor and vehicle parts and cash outside every settlement. It uses the `FactionItems` choices and the nearest settlement's live progress.
+- `ObjectiveMarkers=1` adds yellow dots on the PDA and beacon map for mission objectives the radar shows. They stay visible at every zoom level.
 - `FactionSignal=1` makes the stock collectible signal bars on the radar also rise near faction items that `FactionItems` shows.
 - `RadarDots=1` adds nearby dots to the gameplay radar. Uses the same Fog of War, faction and SAM settings.
 - `PreciseHover=1` prefers the icon closest to the mouse when icons overlap.
@@ -82,6 +86,9 @@ Green collectible dots brighten faster than red destructible dots. The map shows
 - Set `FactionItems=0` to hide cyan dots and the stock radar icons for faction items. Set `FactionItems=2` to check cyan dots near undiscovered settlements.
 - With `FactionItems=4`, drive near a faction item in an unfinished settlement. Check the stock radar icon stays hidden until the settlement reaches 100%.
 - With `FactionItems=2`, approach a faction item away from other collectibles. Check the radar signal bars appear and rise as you get closer. Turn Faction Item Signal off in the pause menu, resume and check the bars disappear.
+- Start a mission with an objective on the radar. Open the PDA and check a yellow dot marks it at full zoom out and when zoomed in. Complete the objective and check the dot moves or clears within a second. Turn Objective Markers off, resume and check the dot is gone.
+- With Diagnostic Logging on, open the PDA during a mission and send the "Radar-only map icons" lines from `JC2PanauMapTools.log`, especially if an objective has no dot or a dot is not an objective.
+- With `OutsideItems=1`, find a pickup outside a settlement near a discovered settlement. Check a green dot appears there and the settlement icon does not fade because of it. Collect it, reopen the PDA and check the dot is gone. With `OutsideItems=4`, check the dot appears only once the nearest settlement reaches 100%.
 - Change Faction Items in the pause menu and resume. Check the PDA dots and stock radar icons follow the new setting without a restart.
 - Turn Radar Dots off in the pause menu and resume. Check the dots leave the minimap within a second. Turn it back on and check they return.
 - Turn Show SAM Sites off in the pause menu and resume. Open the PDA and check the purple dots are gone. Turn it back on and check they return.

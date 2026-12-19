@@ -90,27 +90,27 @@ bool CheckFactionItems()
     Put(row + 0x18, 5.0f - 16384);
     Put(row + 0x30, 0x24u);
     Put(details + 4, WORD{8});
-    if (!ReadFactionIcons(reinterpret_cast<Address>(list), progress) || progress.factionMarkers.size() != 1)
+    if (!ReadMapIcons(reinterpret_cast<Address>(list), 0, progress) || progress.factionMarkers.size() != 1)
         return false;
     Put(row + 0x30, 0x25u);
-    if (!ReadFactionIcons(reinterpret_cast<Address>(list), progress) || progress.factionMarkers.size() != 1)
+    if (!ReadMapIcons(reinterpret_cast<Address>(list), 0, progress) || progress.factionMarkers.size() != 1)
         return false;
 
     progress.centers = {{neighbor, 30, 40}, {residential, 8, 9}};
     progress.reveal[neighbor] = 0;
     progress.completedSettlements.insert(neighbor);
-    const auto markers = [&](FactionItems mode) {
+    const auto markers = [&](ItemMode mode) {
         std::vector<maptools::Point> points;
         AddFactionItems(points, progress, mode);
         return points;
     };
-    if (!markers(FactionItems::Completed).empty() || markers(FactionItems::Always).size() != 1)
+    if (!markers(ItemMode::Completed).empty() || markers(ItemMode::Always).size() != 1)
         return false;
     for (const unsigned done : {5, 49, 50, 51, 75, 100})
     {
         progress.reveal[residential] = Reveal(done, 100, true);
         const std::vector<Entry> targets{{43, residential, 'R', 4, 5, 8, 9}, {44, residential, 'B', 4, 5, 8, 9}};
-        const auto faction = markers(FactionItems::WithSettlementTargets);
+        const auto faction = markers(ItemMode::WithSettlementTargets);
         const auto normal = Filter(targets, progress);
         if (normal.empty() != faction.empty() ||
             (done <= 50 && !faction.empty()) ||
@@ -119,19 +119,122 @@ bool CheckFactionItems()
             return false;
     }
     progress.reveal[residential] = Reveal(3, 4, true);
-    const auto faded = markers(FactionItems::WithSettlementTargets);
-    if (!markers(FactionItems::Completed).empty() || markers(FactionItems::Discovered).size() != 1 ||
+    const auto faded = markers(ItemMode::WithSettlementTargets);
+    if (!markers(ItemMode::Completed).empty() || markers(ItemMode::Discovered).size() != 1 ||
         faded.size() != 1 || faded[0].opacity != progress.reveal[residential])
         return false;
     progress.reveal[residential] = Reveal(4, 4, true);
     progress.completedSettlements.insert(residential);
-    const auto points = markers(FactionItems::Completed);
+    const auto points = markers(ItemMode::Completed);
     if (points.size() != 1 || points[0].kind != Dot::Faction || points[0].opacity != 1 || points[0].x != 4 ||
-        !markers(FactionItems::Never).empty() || !markers(FactionItems::WithSettlementTargets).empty())
+        !markers(ItemMode::Never).empty() || !markers(ItemMode::WithSettlementTargets).empty())
         return false;
     maptools::VisibleMarkers visible;
     visible.Select(points, 4, 5, -2000, 1);
     return visible.points.size() == 1 && visible.Opacity(8, 9) == 0;
+}
+
+bool CheckObjectives()
+{
+    BYTE objective[64]{}, waypoint[64]{}, hidden[64]{}, listed[64]{}, rim[16]{}, pda[16]{};
+    const auto info = reinterpret_cast<Address>(rim);
+    Put(info + 4, WORD{40});
+    Put(info + 0xC, 0x10u);
+    Put(reinterpret_cast<Address>(pda) + 4, WORD{2});
+    Put(reinterpret_cast<Address>(pda) + 0xC, 0x14u);
+    const auto place = [](BYTE* icon, Address details, float x, float z, DWORD flags) {
+        const auto row = reinterpret_cast<Address>(icon);
+        Put(row + 8, details);
+        Put(row + 0x10, x - 16384);
+        Put(row + 0x18, z - 16384);
+        Put(row + 0x30, flags);
+        return row;
+    };
+    Address icons[]{place(objective, info, 100, 200, 0x24), place(waypoint, info, 300, 400, 0x24),
+        place(hidden, info, 500, 600, 0x20), place(listed, reinterpret_cast<Address>(pda), 700, 800, 0x24)};
+    Address list[]{reinterpret_cast<Address>(icons), reinterpret_cast<Address>(icons + 4)};
+    Progress progress;
+    if (!ReadMapIcons(reinterpret_cast<Address>(list), icons[1], progress) || progress.objectiveMarkers.size() != 1 ||
+        progress.objectiveMarkers[0].x != 100 || progress.objectiveMarkers[0].y != 200 || !progress.factionMarkers.empty() ||
+        progress.radarOnlyIcons != std::vector<maptools::IconGroup>{{40, 0x24, 0x10, 1}})
+        return false;
+
+    std::vector<maptools::Point> points;
+    AddObjectives(points, progress);
+    if (points.size() != 1 || points[0].kind != Dot::Objective || points[0].opacity != 1 || points[0].settlementTarget)
+        return false;
+    // Objectives stay at wide zoom and take priority over nearer targets.
+    std::vector<maptools::Point> candidates(200, {0, 0, Dot::Resource, 1, 0, 0});
+    candidates.push_back({100, 200, Dot::Objective, 1, 100, 200, false});
+    maptools::VisibleMarkers visible;
+    visible.Select(candidates, 0, 0, -39800, 1);
+    if (visible.points.size() != 128 || std::ranges::count(visible.points, Dot::Objective, &maptools::Point::kind) != 1)
+        return false;
+    visible.Select(candidates, 0, 0, -39800, 1, false);
+    if (visible.points.size() != 1 || visible.points[0].kind != Dot::Objective || visible.Opacity(100, 200) != 0)
+        return false;
+
+    BYTE widget[0x210]{}, parent[0x60]{};
+    const auto ptr = reinterpret_cast<Address>(widget);
+    Put(ptr + 0x70, reinterpret_cast<Address>(parent));
+    parent[0x5c] = 2;
+    widget[0x94] = 255;
+    widget[0x98] = 2;
+    Put(ptr + 0x50, 0.75f);
+    Put(ptr + 0x54, 0.5f);
+    Put(ptr + 0x60, 0.125f);
+    Put(ptr + 0x64, 0.25f);
+    Put(ptr + 0xd4, 0.125f);
+    Put(ptr + 0xd8, 0.5f);
+    Put(ptr + 0xe4, 3584.f);
+    Put(ptr + 0x128, -15000.f);
+    Put(ptr + 0x130, 2000.f);
+    Put(ptr + 0x160, 0.5f);
+    maptools::Radar view;
+    static maptools::Radar::Pixels pixels;
+    return view.Read(widget) && view.Paint({{1384, 18384, Dot::Objective, 1}}, pixels) == 0;
+}
+
+bool CheckOutsideItems(const std::vector<Entry>& catalog)
+{
+    const auto outside = std::ranges::count(catalog, 'O', &Entry::kind);
+    const auto row = std::ranges::find(catalog, 'O', &Entry::kind);
+    if (outside != 343 || row == catalog.end() || row->x != row->centerX || row->y != row->centerY)
+        return false;
+
+    constexpr DWORD nearby = 5;
+    constexpr DWORD distant = 6;
+    Progress progress;
+    progress.centers = {{nearby, 10, 10}, {distant, 900, 900}};
+    const std::vector<Entry> rows{{1, 0, 'O', 20, 20, 20, 20}, {2, 0, 'O', 880, 880, 880, 880},
+        {3, nearby, 'R', 12, 12, 10, 10}};
+    const auto add = [&](ItemMode mode) {
+        std::vector<maptools::Point> points;
+        const auto remaining = AddOutsideItems(points, rows, progress, mode);
+        return std::pair{points, remaining};
+    };
+    // Undiscovered settlements hide their outside pickups except with Always.
+    if (!add(ItemMode::Discovered).first.empty() || add(ItemMode::Always).first.size() != 2 ||
+        add(ItemMode::Always).second != 2 || !add(ItemMode::Never).first.empty() || add(ItemMode::Never).second != 2)
+        return false;
+    progress.reveal[nearby] = Reveal(3, 4, true);
+    auto [points, remaining] = add(ItemMode::Discovered);
+    if (points.size() != 1 || points[0].x != 20 || points[0].kind != Dot::Resource || points[0].opacity != 1 ||
+        points[0].settlementTarget || remaining != 2)
+        return false;
+    if (add(ItemMode::WithSettlementTargets).first[0].opacity != progress.reveal[nearby] ||
+        !add(ItemMode::Completed).first.empty())
+        return false;
+    progress.completedSettlements.insert(nearby);
+    if (add(ItemMode::Completed).first.size() != 1)
+        return false;
+    progress.resources.insert(1);
+    if (!add(ItemMode::Completed).first.empty() || add(ItemMode::Always).second != 1)
+        return false;
+    // Outside pickups never fade the settlement icon nearest to them.
+    maptools::VisibleMarkers visible;
+    visible.Select({{10, 10, Dot::Resource, 1, 10, 10, false}}, 0, 0, -3400, 1);
+    return visible.points.size() == 1 && visible.Opacity(10, 10) == 0;
 }
 
 bool CheckMarkerOwners()
@@ -256,18 +359,18 @@ int main(int argc, char** argv)
     if (argc != 2 || !LoadCatalog("missing.csv").empty())
         return 1;
     const auto catalog = LoadCatalog(argv[1]);
-    if (catalog.size() != 5364)
+    if (catalog.size() != 5707)
         return 1;
     unsigned pickups = 0;
     for (const auto& row : catalog)
     {
-        if ((row.kind == 'R') != (static_cast<DWORD>(row.key) == 0x938A3A26u))
+        if ((row.kind == 'R' || row.kind == 'O') != (static_cast<DWORD>(row.key) == 0x938A3A26u))
             return 6;
         pickups += row.kind == 'R';
         if (row.kind == 'F' || static_cast<DWORD>(row.key) == 0xFF07CBB3u)
             return 6;
     }
-    if (pickups != 2181 || !CheckFactionItems())
+    if (pickups != 2181 || !CheckFactionItems() || !CheckOutsideItems(catalog))
         return 6;
     if (Reveal(0, 4, true) != 0 || Reveal(2, 4, true) != 0 || Reveal(3, 4, true) < 0.7f ||
         Reveal(4, 4, true) != 0 || Reveal(9, 10, true) != 1 || Reveal(0, 4, false) != 1 || Reveal(4, 4, false) != 0)
@@ -288,6 +391,9 @@ int main(int argc, char** argv)
         return 5;
     if (!CheckRadar())
         return 7;
-    std::puts("Checked settlement discovery, completion, save records, marker ownership, radar and map timing.");
+    if (!CheckObjectives())
+        return 8;
+    std::puts("Checked settlement discovery, completion, save records, outside pickups, objectives, marker ownership, "
+        "radar and map timing.");
     return 0;
 }

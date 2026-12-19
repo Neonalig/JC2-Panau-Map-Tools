@@ -100,30 +100,32 @@ initial[12] = {b"clone": clone}
 color = {b"new": lambda self, *rgb: [rgb]}
 execute(setup, initial, {b"Color": color}, setup_keys)
 pool = objects[dots.POOL]
-assert len(pool) == 512 and not any(dot[b"active"] for dot in pool.values())
+assert len(pool) == 640 and not any(dot[b"active"] for dot in pool.values())
 
 
 def point(game, index, *args):
     if index == 0:
-        assert args == (120, -130, tools["CLOSE_Z"], None, None)
+        # The plugin keeps only objectives once the settlement dot opacity reaches zero.
+        assert args == (120, -130, tools["CLOSE_Z"], None, None, 99 - game["alpha"])
         return [game["count"]]
-    return (index, -index, 0.5, (index + game["count"]) % 4)
+    return (index, -index, 0.5, (index + game["count"]) % 5)
 
 
-for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 20), (0, 0, 0)]:
+for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 20), (0, 100, 5), (0, 0, 0)]:
     r = [None] * 54
     r[2], r[6], r[14], r[15], r[18], r[21] = objects, menu, 120, -130, tools["CLOSE_Z"], alpha
-    execute(update, r, {dots.METHOD: point, "count": count}, update_keys)
+    execute(update, r, {dots.METHOD: point, "count": count, "alpha": alpha}, update_keys)
     for slot, dot in pool.items():
         resource, offset = divmod(slot - 1, dots.POOL_SIZE)
         index = offset + 1
-        expected = index <= count and menu in (0, 11) and alpha < 99 and resource == (index + count) % 4
+        expected = index <= count and menu in (0, 11) and resource == (index + count) % 5
         assert dot[b"active"] == expected
         if expected:
-            assert dot[b"material"].get(b"diffuse") == ((255, 0, 0), (16, 255, 64), (192, 48, 255), None)[resource]
-            opacity = (99 - alpha) * 0.5
+            assert dot[b"material"].get(b"diffuse") == (
+                (255, 0, 0), (16, 255, 64), (192, 48, 255), None, (255, 200, 0))[resource]
+            opacity = 50 if resource == dots.OBJECTIVE else (99 - alpha) * 0.5
             if resource == 1:
-                assert opacity < dot[b"opacity"] <= 99
+                assert alpha >= 99 or opacity < dot[b"opacity"] <= 99
                 opacity *= 1 + 0.4 * (1 - opacity / 99)
             assert isclose(dot[b"opacity"], opacity)
             assert dot[b"position"]["xyz"] == (index, -index, -54)
@@ -164,8 +166,8 @@ run("arrow_trace", r, {})
 scaled, constants = fragment(lambda code, keys: dots.update(code, keys, tools["scale_icon"](keys, 37)), 2021)
 r = [None] * 54
 r[2], r[6], r[14], r[15], r[18], r[21] = objects, 0, 120, -130, tools["CLOSE_Z"], 0
-execute(scaled, r, {dots.METHOD: point, "count": 3}, constants)
-for slot, size in ((1, 1.7), (130, 1.35), (259, 1.7)):
+execute(scaled, r, {dots.METHOD: point, "count": 3, "alpha": 0}, constants)
+for slot, size in ((513, dots.OBJECTIVE_SCALE), (2, 1.7), (131, 1.35)):
     x, y, depth = pool[slot][b"scale"]["xyz"]
     assert x == y and isclose(x, size * floor) and depth == 1
 

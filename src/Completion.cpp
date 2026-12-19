@@ -16,12 +16,14 @@ using Key = std::uint64_t;
 using Address = std::uintptr_t;
 using Keys = std::unordered_set<Key>;
 using maptools::Dot;
-enum class FactionItems { Never, Discovered, Always, WithSettlementTargets, Completed };
+/// <summary>When faction items and outside pickups show, by their nearest settlement.</summary>
+enum class ItemMode { Never, Discovered, Always, WithSettlementTargets, Completed };
 struct CompletionSettings {
-    bool fog = true, showSAMs = true;
-    FactionItems faction = FactionItems::Completed;
+    bool fog = true, showSAMs = true, objectives = true;
+    ItemMode faction = ItemMode::Completed;
+    ItemMode outside = ItemMode::Completed;
 } completionSettings;
-constexpr size_t kCatalogSize = 5364;
+constexpr size_t kCatalogSize = 5707;
 
 struct Entry
 {
@@ -35,6 +37,7 @@ struct Progress
 {
     struct Center { DWORD id; float x, y; };
     struct FactionMarker { float x, y; std::uint64_t key; };
+    struct ObjectiveMarker { float x, y; };
     Keys resources, triggers, bits, unset;
     Address base{}, liveHead{};
     unsigned liveCompleted{};
@@ -42,6 +45,8 @@ struct Progress
     std::unordered_set<DWORD> completedSettlements;
     std::vector<Center> centers;
     std::vector<FactionMarker> factionMarkers;
+    std::vector<ObjectiveMarker> objectiveMarkers;
+    std::vector<maptools::IconGroup> radarOnlyIcons;
     std::unordered_set<std::uint64_t> shownFactionIcons;
 };
 
@@ -238,7 +243,20 @@ bool ReadSettlements(Address icons, Address handler, bool strongholds, bool fog,
     return true;
 }
 
-bool ReadFactionIcons(Address icons, Progress& progress)
+void CountRadarOnly(Progress& progress, WORD type, DWORD iconFlags, DWORD infoFlags)
+{
+    for (auto& group : progress.radarOnlyIcons)
+        if (group.type == type && group.iconFlags == iconFlags && group.infoFlags == infoFlags)
+        {
+            ++group.count;
+            return;
+        }
+    progress.radarOnlyIcons.push_back({type, iconFlags, infoFlags, 1});
+}
+
+// The PDA lists present icons whose info has flag 4. The radar draws every present icon and pins
+// those with info flag 0x10 to its rim, which is how mission objectives and the GPS marker appear.
+bool ReadMapIcons(Address icons, Address waypoint, Progress& progress)
 {
     const auto start = Read<Address>(icons);
     const auto end = Read<Address>(icons + 4);
@@ -248,16 +266,24 @@ bool ReadFactionIcons(Address icons, Progress& progress)
     {
         const auto icon = Read<Address>(slot);
         const auto info = icon ? Read<Address>(icon + 8) : 0;
-        if (!info)
+        if (!info || icon == waypoint)
             continue;
-        // GetIconInfo maps game icon kinds 8 through 10 to the faction marker.
         const auto type = Read<WORD>(info + 4);
         const auto flags = Read<DWORD>(icon + 0x30);
-        if (type < 8 || type > 10 || (flags & 0x25) != 0x24 || (Read<DWORD>(info + 0xC) & 4))
+        const auto infoFlags = Read<DWORD>(info + 0xC);
+        if ((flags & 0x24) != 0x24 || (infoFlags & 4))
             continue;
+        CountRadarOnly(progress, type, flags, infoFlags);
         const auto x = Read<float>(icon + 0x10);
         const auto z = Read<float>(icon + 0x18);
-        progress.factionMarkers.push_back({x + 16384, z + 16384, maptools::IconKey(x, z)});
+        // GetIconInfo maps game icon kinds 8 through 10 to the faction marker.
+        if (type >= 8 && type <= 10)
+        {
+            if (!(flags & 1))
+                progress.factionMarkers.push_back({x + 16384, z + 16384, maptools::IconKey(x, z)});
+        }
+        else if (infoFlags & 0x10)
+            progress.objectiveMarkers.push_back({x + 16384, z + 16384});
     }
     return true;
 }
@@ -272,11 +298,12 @@ bool Snapshot(Address base, bool fog, bool showSAMs, Progress& progress)
         const auto save = Read<Address>(base + 0xD8FC34);
         const auto map = Read<Address>(base + 0xD90C6C);
         const auto handler = Read<Address>(base + 0xD90498);
+        const auto waypoint = map + 0x54;
         return save && map && handler &&
             ReadSettlements(map + 0x38, handler, false, fog, progress) &&
             ReadSettlements(map + 0x28, handler, true, fog, progress) &&
-            ReadFactionIcons(map + 0x38, progress) && ReadFactionIcons(map + 0x28, progress) &&
-            ReadFactionIcons(map + 0x48, progress) &&
+            ReadMapIcons(map + 0x38, waypoint, progress) && ReadMapIcons(map + 0x28, waypoint, progress) &&
+            ReadMapIcons(map + 0x48, waypoint, progress) &&
             ReadTree(save + 0x228, false, progress.resources) &&
             (!showSAMs || ReadTree(save + 0x698 + 0x24, true, progress.triggers)) &&
             ReadBits(save + 0x30, progress);
@@ -287,38 +314,64 @@ bool Snapshot(Address base, bool fog, bool showSAMs, Progress& progress)
     }
 }
 
-void AddFactionItems(std::vector<maptools::Point>& points, Progress& progress, FactionItems mode)
+/// <summary>Opacity of an item by the progress of its nearest settlement, discovered or not.</summary>
+float NearbyOpacity(const Progress& progress, float x, float y, ItemMode mode)
 {
-    if (mode == FactionItems::Never)
-        return;
+    if (mode == ItemMode::Never)
+        return 0;
+    if (mode == ItemMode::Always)
+        return 1;
+    const auto distance = [&](const Progress::Center& center) {
+        const float dx = center.x - x;
+        const float dy = center.y - y;
+        return dx * dx + dy * dy;
+    };
+    const auto owner = std::ranges::min_element(progress.centers, {}, distance);
+    if (owner == progress.centers.end())
+        return 0;
+    const auto reveal = progress.reveal.find(owner->id);
+    if (reveal == progress.reveal.end())
+        return 0;
+    return mode == ItemMode::Discovered ? 1.0f :
+        mode == ItemMode::Completed ? (progress.completedSettlements.contains(owner->id) ? 1.0f : 0.0f) :
+        reveal->second;
+}
+
+void AddFactionItems(std::vector<maptools::Point>& points, Progress& progress, ItemMode mode)
+{
     for (const auto& marker : progress.factionMarkers)
     {
-        if (mode == FactionItems::Always)
-        {
-            points.push_back({marker.x, marker.y, Dot::Faction, 1.0f, marker.x, marker.y});
-            progress.shownFactionIcons.insert(marker.key);
-            continue;
-        }
-        const auto distance = [&](const Progress::Center& center) {
-            const float dx = center.x - marker.x;
-            const float dy = center.y - marker.y;
-            return dx * dx + dy * dy;
-        };
-        const auto owner = std::ranges::min_element(progress.centers, {}, distance);
-        if (owner == progress.centers.end())
-            continue;
-        const auto reveal = progress.reveal.find(owner->id);
-        if (reveal == progress.reveal.end())
-            continue;
-        const float opacity = mode == FactionItems::Discovered ? 1.0f :
-            mode == FactionItems::Completed ? (progress.completedSettlements.contains(owner->id) ? 1.0f : 0.0f) :
-            reveal->second;
+        const float opacity = NearbyOpacity(progress, marker.x, marker.y, mode);
         if (opacity > 0.0f)
         {
-            points.push_back({marker.x, marker.y, Dot::Faction, opacity, owner->x, owner->y});
+            points.push_back({marker.x, marker.y, Dot::Faction, opacity, marker.x, marker.y, false});
             progress.shownFactionIcons.insert(marker.key);
         }
     }
+}
+
+/// <summary>Adds uncollected pickups outside every settlement.</summary>
+/// <returns>The number of uncollected outside pickups, shown or not.</returns>
+unsigned AddOutsideItems(std::vector<maptools::Point>& points, const std::vector<Entry>& catalog,
+    const Progress& progress, ItemMode mode)
+{
+    unsigned remaining = 0;
+    for (const auto& row : catalog)
+    {
+        if (row.kind != 'O' || progress.resources.contains(row.key))
+            continue;
+        ++remaining;
+        const float opacity = NearbyOpacity(progress, row.x, row.y, mode);
+        if (opacity > 0.0f)
+            points.push_back({row.x, row.y, Dot::Resource, opacity, row.x, row.y, false});
+    }
+    return remaining;
+}
+
+void AddObjectives(std::vector<maptools::Point>& points, const Progress& progress)
+{
+    for (const auto& marker : progress.objectiveMarkers)
+        points.push_back({marker.x, marker.y, Dot::Objective, 1.0f, marker.x, marker.y, false});
 }
 
 std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress& progress, bool showSAMs = false)
@@ -365,12 +418,17 @@ void maptools::ConfigureFog(const std::filesystem::path& config)
 
 bool maptools::ConfigureFilters(const std::filesystem::path& config)
 {
-    const auto mode = GetPrivateProfileIntW(L"Map", L"FactionItems", static_cast<int>(FactionItems::Completed), config.c_str());
-    const auto faction = mode <= static_cast<unsigned>(FactionItems::Completed) ? static_cast<FactionItems>(mode) : FactionItems::Completed;
-    const bool showSAMs = GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, config.c_str()) != 0;
-    const bool changed = faction != completionSettings.faction || showSAMs != completionSettings.showSAMs;
-    completionSettings.faction = faction;
-    completionSettings.showSAMs = showSAMs;
+    const auto mode = [&](const wchar_t* key) {
+        const auto value = GetPrivateProfileIntW(L"Map", key, static_cast<int>(ItemMode::Completed), config.c_str());
+        return value <= static_cast<unsigned>(ItemMode::Completed) ? static_cast<ItemMode>(value) : ItemMode::Completed;
+    };
+    const CompletionSettings next{completionSettings.fog,
+        GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, config.c_str()) != 0,
+        GetPrivateProfileIntW(L"Map", L"ObjectiveMarkers", 1, config.c_str()) != 0,
+        mode(L"FactionItems"), mode(L"OutsideItems")};
+    const bool changed = next.faction != completionSettings.faction || next.outside != completionSettings.outside ||
+        next.showSAMs != completionSettings.showSAMs || next.objectives != completionSettings.objectives;
+    completionSettings = next;
     return changed;
 }
 
@@ -398,9 +456,13 @@ maptools::Targets maptools::Remaining() noexcept
             return {};
         targets.points = Filter(catalog, progress, completionSettings.showSAMs);
         AddFactionItems(targets.points, progress, completionSettings.faction);
+        targets.outsideRemaining = AddOutsideItems(targets.points, catalog, progress, completionSettings.outside);
+        if (completionSettings.objectives)
+            AddObjectives(targets.points, progress);
         for (const auto& marker : progress.factionMarkers)
-            targets.factionItems.push_back({marker.x, marker.y, Dot::Faction, 1.0f, marker.x, marker.y});
+            targets.factionItems.push_back({marker.x, marker.y, Dot::Faction, 1.0f, marker.x, marker.y, false});
         targets.shownFactionIcons = std::move(progress.shownFactionIcons);
+        targets.radarOnlyIcons = std::move(progress.radarOnlyIcons);
         targets.liveCompleted = progress.liveCompleted;
         targets.valid = true;
         return targets;
@@ -419,7 +481,7 @@ void maptools::Point::Center()
     centerY = 16384.0f - centerY;
 }
 
-void maptools::VisibleMarkers::Select(const std::vector<Point>& candidates, float x, float y, float z, float aspect)
+void maptools::VisibleMarkers::Select(const std::vector<Point>& candidates, float x, float y, float z, float aspect, bool targets)
 {
     constexpr size_t maxDots = 128;
     points.clear();
@@ -428,14 +490,14 @@ void maptools::VisibleMarkers::Select(const std::vector<Point>& candidates, floa
     const float halfHeight = -z * (16384.0f / 39800.0f);
     for (const auto& point : candidates)
     {
-        if (point.opacity > 0 && std::abs(point.x - x) <= halfHeight * aspect + 32 &&
-            std::abs(point.y - y) <= halfHeight + 32)
+        if (point.opacity > 0 && (targets || point.kind == Dot::Objective) &&
+            std::abs(point.x - x) <= halfHeight * aspect + 32 && std::abs(point.y - y) <= halfHeight + 32)
             points.push_back(point);
     }
     if (points.size() > maxDots)
     {
         const auto distance = [x, y](const Point& p) {
-            return (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+            return p.kind == Dot::Objective ? -1.0f : (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
         };
         std::nth_element(points.begin(), points.begin() + maxDots, points.end(),
             [&](const auto& a, const auto& b) { return distance(a) < distance(b); });
@@ -466,7 +528,7 @@ float maptools::VisibleMarkers::Opacity(float iconX, float iconY)
     // Allow rounding between the PDA icon coordinates and the catalog center.
     for (const auto& point : points)
     {
-        if (point.kind == Dot::Faction)
+        if (!point.settlementTarget)
             continue;
         const float dx = iconX - point.centerX;
         const float dy = iconY - point.centerY;

@@ -39,12 +39,15 @@ def catalog(source):
             iid = int(item["iid"], 16)
             inverted = item.get("set") in ("true", "1")
             if iid not in owners:
+                # Pickups outside every settlement take their owner from the live map.
+                if kind == "R":
+                    rows.append(f"{iid:08X}{oid:08X},00000000,O,{item['x']},{item['y']},{item['x']},{item['y']}\n")
                 continue
             state = "I" if inverted else kind
             owner = owners.pop(iid)
             x, y = centers[owner]
             rows.append(f"{iid:08X}{oid:08X},{ids[owner]:08X},{state},{item['x']},{item['y']},{x},{y}\n")
-    if owners or len(rows) != 5364 or len(set(ids.values())) != 369:
+    if owners or len(rows) != 5707 or len(set(ids.values())) != 369:
         raise ValueError("Incomplete settlement catalog")
     return "".join(sorted(rows))
 

@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <unordered_set>
 #include <vector>
 
@@ -78,6 +79,7 @@ struct MapCompletion
     std::vector<maptools::Point> centered;
     std::vector<maptools::Point> factionItems;
     std::unordered_set<std::uint64_t> shownFactionIcons;
+    unsigned outsideRemaining{};
     unsigned liveCompleted{};
     bool valid{};
 };
@@ -282,6 +284,12 @@ void CheckSnag(const MapCompletion& completion)
     // The PDA places the marker after the snap request returns.
     if (!snag.active || !completion.valid || GetTickCount64() - snag.placed < 1000)
         return;
+    // Objectives can move, so a marker snapped to one stays until the player removes it.
+    if (snag.kind == maptools::Dot::Objective)
+    {
+        snag.active = false;
+        return;
+    }
     const int waypoint = ReadWaypoint(snag.x, snag.z);
     if (waypoint < 0)
         return;
@@ -334,6 +342,8 @@ void RefreshSettings()
     if (filters)
         changes += std::string(changes.empty() ? "" : ", ") + "FactionItems=" +
             std::to_string(GetPrivateProfileIntW(L"Map", L"FactionItems", 4, config.c_str())) +
+            ", OutsideItems=" + std::to_string(GetPrivateProfileIntW(L"Map", L"OutsideItems", 4, config.c_str())) +
+            ", ObjectiveMarkers=" + std::to_string(GetPrivateProfileIntW(L"Map", L"ObjectiveMarkers", 1, config.c_str())) +
             ", ShowSAMs=" + std::to_string(GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, config.c_str()));
     const bool logging = mapLog.Enabled();
     if (logging != settings.logging)
@@ -343,6 +353,32 @@ void RefreshSettings()
     if (!changes.empty())
         Log(("Applied saved settings: " + changes + ".").c_str());
     mapLog.Enable(settings.logging);
+}
+
+/// <summary>Logs the map icons hidden from the PDA when their types or flags change, at most every two seconds.</summary>
+void LogRadarOnlyIcons(std::vector<maptools::IconGroup> groups)
+{
+    static std::vector<maptools::IconGroup> previous;
+    static ULONGLONG nextLog;
+    const auto now = GetTickCount64();
+    if (!mapLog.Enabled() || now < nextLog)
+        return;
+    std::ranges::sort(groups, {}, [](const auto& group) { return std::tuple(group.type, group.iconFlags, group.infoFlags); });
+    if (groups == previous)
+        return;
+    previous = groups;
+    nextLog = now + 2000;
+    std::string message = "Radar-only map icons (type, icon flags, info flags, count):";
+    for (const auto& group : groups)
+    {
+        char entry[64];
+        sprintf_s(entry, " %u/%08X/%08X x%u%s", group.type, group.iconFlags, group.infoFlags, group.count,
+            group.type >= 8 && group.type <= 10 ? " faction" : (group.infoFlags & 0x10) ? " objective" : "");
+        message += entry;
+    }
+    if (groups.empty())
+        message += " none";
+    Log((message + ".").c_str());
 }
 
 bool __cdecl PollMapState(const MSG*)
@@ -363,7 +399,10 @@ bool __cdecl PollMapState(const MSG*)
             completion->world = std::move(targets.points);
             completion->factionItems = std::move(targets.factionItems);
             completion->shownFactionIcons = std::move(targets.shownFactionIcons);
+            completion->outsideRemaining = targets.outsideRemaining;
             completion->liveCompleted = targets.liveCompleted;
+            if (targets.valid)
+                LogRadarOnlyIcons(std::move(targets.radarOnlyIcons));
             completion->valid = targets.valid;
             completion->centered = completion->world;
             for (auto& point : completion->centered)
@@ -714,7 +753,8 @@ struct Markers
     ULONGLONG nextLog{};
     ULONGLONG updated{};
 
-    void Update(float x, float y, float z, float small, float large)
+    /// <param name="targets">False while the PDA hides settlement dots at wide zoom. Objectives remain.</param>
+    void Update(float x, float y, float z, float small, float large, bool targets)
     {
         const auto previous = visible.nearest;
         visible.points.clear();
@@ -730,20 +770,23 @@ struct Markers
         const auto width = *reinterpret_cast<const DWORD*>(image + kDisplayWidth);
         const auto height = *reinterpret_cast<const DWORD*>(image + kDisplayHeight);
         const float aspect = width && height ? static_cast<float>(width) / static_cast<float>(height) : 16.0f / 9.0f;
-        visible.Select(points, x, y, z, aspect);
+        visible.Select(points, x, y, z, aspect, targets);
         const auto now = GetTickCount64();
         if (mapLog.Enabled() && now >= nextLog)
         {
-            char message[256];
+            char message[384];
             const auto count = [&](maptools::Dot kind) {
                 return std::count_if(visible.points.begin(), visible.points.end(),
                     [kind](const auto& point) { return point.kind == kind; });
             };
-            sprintf_s(message, "Map camera (%.1f, %.1f, %.1f). Icon scales %.2f, %.2f. "
-                "Showing %td pickups, %td destructibles, %td SAMs and %td faction items of %zu remaining points. "
-                "Live objects excluded %u completed targets.",
-                x, y, z, small, large, count(maptools::Dot::Resource), count(maptools::Dot::Destructible),
-                count(maptools::Dot::SAM), count(maptools::Dot::Faction), points.size(), completion->liveCompleted);
+            const auto outside = std::count_if(visible.points.begin(), visible.points.end(),
+                [](const auto& point) { return point.kind == maptools::Dot::Resource && !point.settlementTarget; });
+            sprintf_s(message, "Map camera (%.1f, %.1f, %.1f). Icon scales %.2f, %.2f. Settlement dots %s. "
+                "Showing %td pickups (%td outside settlements), %td destructibles, %td SAMs, %td faction items and "
+                "%td objectives of %zu remaining points. %u outside pickups remain. Live objects excluded %u completed targets.",
+                x, y, z, small, large, targets ? "shown" : "hidden", count(maptools::Dot::Resource), outside,
+                count(maptools::Dot::Destructible), count(maptools::Dot::SAM), count(maptools::Dot::Faction),
+                count(maptools::Dot::Objective), points.size(), completion->outsideRemaining, completion->liveCompleted);
             Log(message);
             if (previous.distanceSquared > visible.tolerance * visible.tolerance)
             {
@@ -786,7 +829,7 @@ int __cdecl GetMapPoint(void* state)
             constexpr float pixels = 20.0f;
             radius = -zoom * (32768.0f / 1080.0f / 39800.0f) * pixels;
             const std::lock_guard lock(mutex);
-            // Dots fade out at wide zoom and stop refreshing. Ignore the last list then.
+            // The PDA stops refreshing dots outside the map screens. Ignore the last list then.
             fresh = GetTickCount64() - markers.updated <= 500;
             candidates = markers.visible.points.size();
             if (fresh && (point = markers.visible.Closest(x, y, radius)) != nullptr)
@@ -842,7 +885,8 @@ int __cdecl GetMapPoint(void* state)
             {
                 try
                 {
-                    markers.Update(x, y, z, read(state, 6, 0), read(state, 7, 0));
+                    // The PDA passes the settlement dot opacity, which reaches zero at wide zoom.
+                    markers.Update(x, y, z, read(state, 6, 0), read(state, 7, 0), read(state, 8, 99) > 0);
                 }
                 catch (...)
                 {

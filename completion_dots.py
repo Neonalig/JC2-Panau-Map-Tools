@@ -9,6 +9,9 @@ METHOD = b"GetMapPointV2"
 RED = b"destructible_tint"
 PURPLE = b"sam_tint"
 GREEN = b"faction_tint"
+YELLOW = b"objective_tint"
+OBJECTIVE = 4
+OBJECTIVE_SCALE = 2.4
 
 
 def loop(register, body):
@@ -49,6 +52,7 @@ def setup(code, keys):
 
     pool = [
         *color(RED, 255, 0, 0), *color(PURPLE, 192, 48, 255), *color(GREEN, 16, 255, 64),
+        *color(YELLOW, 255, 200, 0),
         abc("NEWTABLE", 14), load(15, POOL), abc("SETTABLE", 2, 15, 14),
         load(15, 0), load(16, POOL_SIZE), load(17, 1),
         *loop(15, clone + tint(RED)),
@@ -58,6 +62,8 @@ def setup(code, keys):
         *loop(15, clone + tint(PURPLE)),
         load(15, POOL_SIZE * 3), load(16, POOL_SIZE * 4), load(17, 1),
         *loop(15, clone),
+        load(15, POOL_SIZE * 4), load(16, POOL_SIZE * 5), load(17, 1),
+        *loop(15, clone + tint(YELLOW)),
     ]
     return insert(code, 690, pool)
 
@@ -67,11 +73,14 @@ def update(code, keys, scale=()):
         raise ValueError("Stock PDA icon loop changed")
     load = keys.load
     # R14/15 are the map camera coordinates, R18 is zoom and R21 settlement opacity.
+    # R25 is the settlement dot opacity. The plugin returns only objectives once it reaches zero.
     count = [
         abc("MOVE", 26, 23), abc("MOVE", 27, 22), load(28, 0),
         abc("MOVE", 29, 14), abc("MOVE", 30, 15), abc("MOVE", 31, 18),
-        abc("MOVE", 32, 19), abc("MOVE", 33, 20), abc("CALL", 26, 8, 2),
+        abc("MOVE", 32, 19), abc("MOVE", 33, 20), abc("MOVE", 34, 25), abc("CALL", 26, 9, 2),
     ]
+    # Objectives keep full opacity at every zoom level.
+    objective = [load(37, OBJECTIVE), abc("EQ", 0, 34, 37), jump(2), load(37, 100), abc("MUL", 36, 33, 37)]
     # Brighten green pickups during the crossfade without moving either endpoint.
     brighten = [
         load(37, 99), abc("SUB", 37, 37, 36), load(38, 0.4 / 99),
@@ -82,7 +91,7 @@ def update(code, keys, scale=()):
         abc("CALL", 31, 3, 5),
         abc("MUL", 35, 34, 28), abc("ADD", 35, 35, 27), abc("GETTABLE", 30, 24, 35),
         load(35, b"active"), abc("LOADBOOL", 36, 1), abc("SETTABLE", 30, 35, 36),
-        load(35, b"opacity"), abc("MUL", 36, 25, 33),
+        load(35, b"opacity"), abc("MUL", 36, 25, 33), *objective,
         load(37, 1), abc("EQ", 0, 34, 37), jump(len(brighten)), *brighten,
         abc("SETTABLE", 30, 35, 36),
         load(35, b"position"), abc("GETTABLE", 35, 30, 35),
@@ -91,6 +100,7 @@ def update(code, keys, scale=()):
         load(35, b"scale"), abc("GETTABLE", 35, 30, 35),
         load(37, b"set"), abc("SELF", 35, 35, 37),
         load(37, 1.7), load(38, 1), abc("EQ", 0, 34, 38), jump(1), load(37, 1.35),
+        load(38, OBJECTIVE), abc("EQ", 0, 34, 38), jump(1), load(37, OBJECTIVE_SCALE),
         *scale, abc("MOVE", 38, 37), load(39, 1), abc("CALL", 35, 5, 1),
     ]
     body = [
@@ -101,13 +111,14 @@ def update(code, keys, scale=()):
         abc("GETTABLE", 30, 24, 30), abc("SETTABLE", 30, 31, 32),
         load(30, POOL_SIZE * 3), abc("ADD", 30, 27, 30),
         abc("GETTABLE", 30, 24, 30), abc("SETTABLE", 30, 31, 32),
+        load(30, POOL_SIZE * 4), abc("ADD", 30, 27, 30),
+        abc("GETTABLE", 30, 24, 30), abc("SETTABLE", 30, 31, 32),
         abc("LE", 0, 27, 26), jump(len(draw)), *draw,
     ]
     refresh = [
         load(24, POOL), abc("GETTABLE", 24, 2, 24),
         load(25, 99), abc("SUB", 25, 25, 21),
-        load(26, 0), abc("LE", 1, 25, 26), jump(len(count) + 5),
-        abc("EQ", 1, 6, 26), jump(3),
+        load(26, 0), abc("EQ", 1, 6, 26), jump(3),
         load(27, 11), abc("EQ", 0, 6, 27), jump(len(count)),
         *count,
         load(27, 0), load(28, POOL_SIZE), load(29, 1),
