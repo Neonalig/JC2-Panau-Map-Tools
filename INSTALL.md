@@ -41,10 +41,10 @@ FogOfWar=1
 - `CursorZoom` keeps the map point under the mouse while scrolling until the map reaches an edge. Set to 0 for the original center zoom. Gamepad and right-button drag zoom stay centered.
 - `FrameRateFix` uses elapsed time for panning and held controls. Wheel ticks and mouse drag distances use a fixed 60 FPS reference. Turn off to restore original timing.
 - `ShowSAMs=1` adds purple dots for SAM sites.
-- `FactionItems` controls the cyan markers for black boxes, drug drops and skulls. Map Tools reads their positions and state from the game and uses the nearest settlement's live progress. Choose 0 for Never, 1 for Discovered, 2 for Always, 3 to fade with settlement targets or 4 to reveal items at 100% completion.
-- `RadarDots=1` adds nearby dots to the gameplay radar. Uses the same Fog of War, faction and SAM settings. Requires JC2 Asset Composition 0.7.15 or later.
+- `FactionItems` controls the cyan markers for black boxes, drug drops and skulls. Map Tools reads their positions and state from the game and uses the nearest settlement's live progress. Choose 0 for Never, 1 for Discovered, 2 for Always, 3 to fade with settlement targets or 4 to reveal items at 100% completion. The stock radar icons for these items follow the same setting.
+- `RadarDots=1` adds nearby dots to the gameplay radar. Uses the same Fog of War, faction and SAM settings. Faction items up to four radar ranges away show as arrows on the rim. Requires JC2 Asset Composition 0.7.15 or later.
 - `PreciseHover=1` prefers the icon closest to the mouse when icons overlap.
-- `SnapToDots=1` snaps GPS markers to nearby visible dots between map icons.
+- `SnapToDots=1` snaps GPS markers to nearby visible dots between map icons, with the mouse or a controller. A snapped marker clears when its target is collected or destroyed.
 - `FastTravel=1` enables extraction from eligible settlement details.
 - `RooftopMarkers=1` places GPS markers on top of static scenery and updates distant markers as scenery loads.
 - `ShrinkIcons` only applies past the original zoom limit. At full zoom, markers target 70% of their on-screen size at that limit. Choose 0 for None, 1 for Player or 2 for Everything, including dots and waypoints.
@@ -73,10 +73,14 @@ Green collectible dots brighten faster than red destructible dots. The map shows
 - Check Panau City Residential District before and after 100% completion with `FactionItems=4`. Cyan dots for that district should appear after completion. Collect an item, reopen the PDA and check the dot disappears.
 - With `FactionItems=1`, check dots appear at discovery. With `FactionItems=3` and Fog of War on, check cyan dots stay hidden through 50% and fade in with destructibles and resources above 50%.
 - Hover each icon where a race overlaps a settlement. Check the name follows the pointer and clicking opens the matching location.
-- Enable Snap To Dots and place a GPS marker just beside a visible dot. Repeat on empty ground and over a settlement icon.
+- Enable Snap To Dots and place a GPS marker just beside a visible dot. Repeat with a controller, on empty ground and over a settlement icon.
+- Snap a GPS marker to a pickup, a destructible and a faction item. Collect or destroy each and check the marker clears within a second.
 - Place a GPS marker over a nearby roof and compare its height with a marker on open ground. Repeat with a distant roof and travel to it.
 - Open settlement details before and after unlocking extraction. With the button available, check that it starts stock Black Market extraction to the selected settlement. Check that heat, an active mission and a race details panel hide the button.
-- Set `FactionItems=0` to hide cyan dots. Set `FactionItems=2` to check cyan dots near undiscovered settlements.
+- Set `FactionItems=0` to hide cyan dots and the stock radar icons for faction items. Set `FactionItems=2` to check cyan dots near undiscovered settlements.
+- With `FactionItems=4`, drive near a faction item in an unfinished settlement. Check the stock radar icon stays hidden until the settlement reaches 100%.
+- Enable Radar Dots and drive away from a visible faction item. Check its cyan dot becomes an arrow on the radar rim pointing at the item, then disappears beyond four radar ranges.
+- Raise your heat. Check radar dots hide during the heat animation and return afterwards.
 - Enable Radar Dots. Compare a nearby target with the PDA. Rotate the camera and drive past the target. Check that dots stay aligned, disappear at the rim and hide when you pause. Check again after a resolution change. Collect the item and check the dot clears within a second.
 - Zoom in on a settlement above 85% completion. Check the settlement icon fades out and dots appear. Collect a resource or destroy a marked target. Reopen the PDA and check that dot is gone.
 - Compare wheel ticks and hold edge pan for one second at 60 FPS and high FPS. Check an industrial site near a race. Only the site should fade.
