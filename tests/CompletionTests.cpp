@@ -199,6 +199,12 @@ bool CheckRadar()
     if (view.Paint(points, pixels) != 2 || pixels[128 * 256 + 192] != 0xff58ffee ||
         pixels[64 * 256 + 128] != 0x80088020)
         return false;
+    const std::vector<maptools::Point> distant{
+        {1384 + 1792, 18384, Dot::Faction, 1}, {1384, 18384 + 1792, Dot::Destructible, 1},
+        {1384 - 896 * 5, 18384, Dot::Faction, 1}};
+    if (view.Paint(distant, pixels) != 1 || pixels[128 * 256 + 247] != 0xff58ffee ||
+        pixels[128 * 256 + 128] || pixels[247 * 256 + 128] || pixels[128 * 256 + 9])
+        return false;
     Put(ptr + 0x158, 0.5f);
     Put(ptr + 0x160, 0.f);
     Put(ptr + 0xd8, 0.25f);
