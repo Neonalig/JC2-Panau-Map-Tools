@@ -54,6 +54,7 @@ BYTE* image;
 LONG initialized;
 wchar_t logPath[MAX_PATH];
 bool radarEnabled;
+bool filterRadarIcons;
 bool snapToDots;
 bool preciseHover;
 bool fastTravel;
@@ -104,6 +105,7 @@ void Configure()
     const auto config = jc2::SettingsFile(game, "jc2.panau-map-tools", L"JC2PanauMapTools.ini");
     maptools::ConfigureCompletion(config);
     radarEnabled = GetPrivateProfileIntW(L"Map", L"RadarDots", 1, config.c_str()) == 1;
+    filterRadarIcons = GetPrivateProfileIntW(L"Map", L"FactionItems", 4, config.c_str()) != 2;
     snapToDots = GetPrivateProfileIntW(L"Map", L"SnapToDots", 1, config.c_str()) != 0;
     preciseHover = GetPrivateProfileIntW(L"Map", L"PreciseHover", 1, config.c_str()) != 0;
     const auto enabled = [&](const wchar_t* key, const wchar_t* option) {
@@ -345,6 +347,86 @@ bool InstallWaypointSurface()
     };
     jc2::HookTiming timing;
     return jc2::WriteGameplayPatches(image, sites, true, timing);
+}
+
+// Returns true for a present faction item icon the map tools treat as a dot.
+bool ReadFactionIcon(const BYTE* icon, std::uint64_t& key)
+{
+    __try
+    {
+        const auto* info = *reinterpret_cast<const BYTE* const*>(icon + 8);
+        if (!info)
+            return false;
+        const auto type = *reinterpret_cast<const WORD*>(info + 4);
+        if (type < 8 || type > 10 || (*reinterpret_cast<const DWORD*>(icon + 0x30) & 0x25) != 0x24 ||
+            (*reinterpret_cast<const DWORD*>(info + 0xC) & 4))
+            return false;
+        key = maptools::IconKey(*reinterpret_cast<const float*>(icon + 0x10), *reinterpret_cast<const float*>(icon + 0x18));
+        return true;
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return false;
+    }
+}
+
+bool __cdecl HideRadarIcon(const BYTE* icon)
+{
+    static unsigned shown, hidden;
+    static ULONGLONG nextLog;
+    std::uint64_t key;
+    if (!ReadFactionIcon(icon, key))
+        return false;
+    const auto completion = mapCompletion.load();
+    // Keep stock behaviour until the first snapshot of the save.
+    const bool hide = completion && completion->valid && !completion->shownFactionIcons.contains(key);
+    ++(hide ? hidden : shown);
+    const auto now = GetTickCount64();
+    if (*logPath && now >= nextLog)
+    {
+        char message[128];
+        sprintf_s(message, "Radar faction item icons since the last report: %u shown, %u hidden.", shown, hidden);
+        Log(message);
+        shown = hidden = 0;
+        nextLog = now + 5000;
+    }
+    return hide;
+}
+
+DWORD radarIconHide, radarIconKeep;
+
+// Replaces the first instruction after the radar's present check. ESI is the map icon.
+__declspec(naked) void RadarIconFilter()
+{
+    __asm
+    {
+        pushad
+        push esi
+        call HideRadarIcon
+        add esp, 4
+        test al, al
+        popad
+        jnz hide
+        movq xmm0, qword ptr [esi + 0x10]
+        jmp dword ptr [radarIconKeep]
+    hide:
+        jmp dword ptr [radarIconHide]
+    }
+}
+
+bool InstallRadarIconFilter()
+{
+    radarIconHide = reinterpret_cast<DWORD>(image + (kRadarIconHide - 0x400000));
+    radarIconKeep = reinterpret_cast<DWORD>(image + (kRadarIconKeep - 0x400000));
+    jc2::Patch sites[]{
+        {kRadarIconSite, reinterpret_cast<const void*>(&RadarIconFilter), 0xE9, {0xF3, 0x0F, 0x7E, 0x46, 0x10}, 5},
+    };
+    jc2::HookTiming timing;
+    const bool installed = !std::memcmp(image + (kRadarIconHide - 0x400000), "\x8b\x4e\x0c\x3b\xcb", 5) &&
+        !std::memcmp(image + (kRadarIconKeep - 0x400000), "\x8b\x46\x18\x8b\x4e\x08", 6) &&
+        jc2::WriteGameplayPatches(image, sites, true, timing);
+    Log(installed ? "Installed the radar faction item filter." : "Skipped the radar faction item filter. The radar icon loop changed.");
+    return installed;
 }
 
 struct RadarFrame
@@ -721,4 +803,6 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     jc2::QueueStartup("PanauMapTools::WatchMapState", WatchMapState, logPath);
     if (radarEnabled)
         jc2::QueueStartup("PanauMapTools::InstallRadar", InstallRadar, logPath);
+    if (filterRadarIcons)
+        jc2::QueueStartup("PanauMapTools::InstallRadarIconFilter", InstallRadarIconFilter, logPath);
 }
