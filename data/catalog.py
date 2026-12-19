@@ -6,6 +6,13 @@ import sys
 from xml.etree import ElementTree
 
 
+FACTION_ITEMS = 0xFF07CBB3
+BRIDGE_LIMBOS = 0x32B8193D
+# Pickups, destructibles and SAM sites outside settlements. Bridge Limbos use L and inverted destructibles Y.
+OUTSIDE = {"R": "O", "B": "X", "T": "S"}
+CATALOG_SIZE = 6252
+
+
 def stronghold_key(name):
     # JC2 uses Jenkins lookup3. The nine stronghold names fit in one block.
     raw = name.encode("ascii")
@@ -39,15 +46,18 @@ def catalog(source):
             iid = int(item["iid"], 16)
             inverted = item.get("set") in ("true", "1")
             if iid not in owners:
-                # Pickups outside every settlement take their owner from the live map.
-                if kind == "R":
-                    rows.append(f"{iid:08X}{oid:08X},00000000,O,{item['x']},{item['y']},{item['x']},{item['y']}\n")
+                # Targets outside every settlement take their owner from the live map.
+                # The game shows faction items as map icons.
+                if oid != FACTION_ITEMS:
+                    state = OUTSIDE[kind] if oid != BRIDGE_LIMBOS else "L"
+                    state = "Y" if inverted and state == "X" else state
+                    rows.append(f"{iid:08X}{oid:08X},00000000,{state},{item['x']},{item['y']},{item['x']},{item['y']}\n")
                 continue
             state = "I" if inverted else kind
             owner = owners.pop(iid)
             x, y = centers[owner]
             rows.append(f"{iid:08X}{oid:08X},{ids[owner]:08X},{state},{item['x']},{item['y']},{x},{y}\n")
-    if owners or len(rows) != 5707 or len(set(ids.values())) != 369:
+    if owners or len(rows) != CATALOG_SIZE or len(set(ids.values())) != 369:
         raise ValueError("Incomplete settlement catalog")
     return "".join(sorted(rows))
 

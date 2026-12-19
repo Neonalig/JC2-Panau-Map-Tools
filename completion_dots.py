@@ -10,7 +10,9 @@ RED = b"destructible_tint"
 PURPLE = b"sam_tint"
 GREEN = b"faction_tint"
 YELLOW = b"objective_tint"
+ORANGE = b"limbo_tint"
 OBJECTIVE = 4
+KINDS = 6
 OBJECTIVE_SCALE = 2.4
 
 
@@ -52,7 +54,7 @@ def setup(code, keys):
 
     pool = [
         *color(RED, 255, 0, 0), *color(PURPLE, 192, 48, 255), *color(GREEN, 16, 255, 64),
-        *color(YELLOW, 255, 200, 0),
+        *color(YELLOW, 255, 200, 0), *color(ORANGE, 255, 140, 0),
         abc("NEWTABLE", 14), load(15, POOL), abc("SETTABLE", 2, 15, 14),
         load(15, 0), load(16, POOL_SIZE), load(17, 1),
         *loop(15, clone + tint(RED)),
@@ -64,6 +66,8 @@ def setup(code, keys):
         *loop(15, clone),
         load(15, POOL_SIZE * 4), load(16, POOL_SIZE * 5), load(17, 1),
         *loop(15, clone + tint(YELLOW)),
+        load(15, POOL_SIZE * 5), load(16, POOL_SIZE * KINDS), load(17, 1),
+        *loop(15, clone + tint(ORANGE)),
     ]
     return insert(code, 690, pool)
 
@@ -112,6 +116,8 @@ def update(code, keys, scale=()):
         load(30, POOL_SIZE * 3), abc("ADD", 30, 27, 30),
         abc("GETTABLE", 30, 24, 30), abc("SETTABLE", 30, 31, 32),
         load(30, POOL_SIZE * 4), abc("ADD", 30, 27, 30),
+        abc("GETTABLE", 30, 24, 30), abc("SETTABLE", 30, 31, 32),
+        load(30, POOL_SIZE * 5), abc("ADD", 30, 27, 30),
         abc("GETTABLE", 30, 24, 30), abc("SETTABLE", 30, 31, 32),
         abc("LE", 0, 27, 26), jump(len(draw)), *draw,
     ]

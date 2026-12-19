@@ -27,6 +27,8 @@ ShowSAMs=1
 FactionItems=4
 FactionSignal=1
 OutsideItems=4
+OutsideTargets=4
+BridgeLimbos=4
 ObjectiveMarkers=1
 RadarDots=1
 FastTravel=1
@@ -43,14 +45,16 @@ FogOfWar=1
 - `DragOverIcons` lets you start a drag on an icon. Click and release to open the icon. Set to 0 to open on press.
 - `CursorZoom` keeps the map point under the mouse while scrolling until the map reaches an edge. Set to 0 for the original center zoom. Gamepad and right-button drag zoom stay centered.
 - `FrameRateFix` uses elapsed time for panning and held controls. Wheel ticks and mouse drag distances use a fixed 60 FPS reference. Turn off to restore original timing.
-- `ShowSAMs=1` adds purple dots for SAM sites.
-- `FactionItems` controls the cyan markers for black boxes, drug drops and skulls. Map Tools reads their positions and state from the game and uses the nearest settlement's live progress. Choose 0 for Never, 1 for Discovered, 2 for Always, 3 to fade with settlement targets or 4 to reveal items at 100% completion. The stock radar icons for these items follow the same setting.
+- `ShowSAMs=1` adds purple dots for SAM sites. A dot clears within a second of destroying the SAM.
+- `FactionItems` controls the cyan markers for black boxes, drug drops and skulls. Map Tools reads their positions and state from the game and uses the nearest settlement's live progress. Choose 0 for Never, 1 for Discovered, 2 for Always, 3 to fade with settlement targets or 4 to reveal items at 100% completion. 100% means the PDA shows the settlement's completed checkmark, even when optional targets such as SAM sites or faction items remain. The stock radar icons for these items follow the same setting.
 - `OutsideItems` controls green dots for weapon, armor and vehicle parts and cash outside every settlement. It uses the `FactionItems` choices and the nearest settlement's live progress.
+- `OutsideTargets` controls red and purple dots for destructibles and SAM sites outside every settlement, such as Baby Panay statues, mobile radars, gas pumps and broadcast towers. It uses the `FactionItems` choices.
+- `BridgeLimbos` controls orange dots for bridges you have not flown under yet. It uses the `FactionItems` choices.
 - `ObjectiveMarkers=1` adds yellow dots on the PDA and beacon map for mission objectives the radar shows. They stay visible at every zoom level.
 - `FactionSignal=1` makes the stock collectible signal bars on the radar also rise near faction items that `FactionItems` shows.
 - `RadarDots=1` adds nearby dots to the gameplay radar. Uses the same Fog of War, faction and SAM settings.
 - `PreciseHover=1` prefers the icon closest to the mouse when icons overlap.
-- `SnapToDots=1` snaps GPS markers to nearby visible dots between map icons, with the mouse or a controller. A snapped marker clears when its target is collected or destroyed.
+- `SnapToDots=1` snaps GPS markers to the visible dot under the pointer between map icons, with the mouse or a controller. Faint dots are skipped. A snapped marker clears when its target is collected or destroyed.
 - `FastTravel=1` enables extraction from eligible settlement details.
 - `RooftopMarkers=1` places GPS markers on top of static scenery and updates distant markers as scenery loads.
 - `ShrinkIcons` only applies past the original zoom limit. At full zoom, markers target 70% of their on-screen size at that limit. Choose 0 for None, 1 for Player or 2 for Everything, including dots and waypoints.
@@ -73,18 +77,22 @@ Green collectible dots brighten faster than red destructible dots. The map shows
 - Check coastlines and faction borders stay aligned while panning and zooming. Drag empty space and check that waypoints remain selectable.
 - Drag from a settlement and a mission on the PDA. Release over the same icon after dragging back. Neither should open. Check a plain click still opens each icon. Repeat on the extraction map.
 - Point at an off-center road junction. Scroll in and out, then drag from the junction. Check the junction stays under the cursor until you reach a map boundary.
-- Enable Show SAMs. Check a purple dot disappears after destroying a SAM and reopening the PDA.
+- Enable Show SAMs and Radar Dots. Destroy a SAM site, for example at Kem Kapitan Luk Ya Sian. Check the purple dot leaves the radar within a second and is gone from the PDA.
 - Zoom past the original limit. Check icons, waypoints and dots shrink and return to normal when zooming out. Repeat with `ShrinkIcons=0` for stock sizes and `ShrinkIcons=1` for the player arrow only.
 - Zoom in on nearby collectibles and destructibles. Check the green collectible dots brighten faster than the red dots.
 - Check Panau City Residential District before and after 100% completion with `FactionItems=4`. Cyan dots for that district should appear after completion. Collect an item, reopen the PDA and check the dot disappears.
 - With `FactionItems=1`, check dots appear at discovery. With `FactionItems=3` and Fog of War on, check cyan dots stay hidden through 50% and fade in with destructibles and resources above 50%.
 - Hover each icon where a race overlaps a settlement. Check the name follows the pointer and clicking opens the matching location.
 - Enable Snap To Dots and place a GPS marker just beside a visible dot. Repeat with a controller, on empty ground and over a settlement icon.
+- Zoom fully in on a cluster of dots near the screen edge. Click each dot in turn and check the marker lands on the dot under the pointer. Repeat while dots are still fading in and check faint dots are not picked.
 - Snap a GPS marker to a pickup, a destructible and a faction item. Collect or destroy each and check the marker clears within a second.
 - Place a GPS marker over a nearby roof and compare its height with a marker on open ground. Repeat with a distant roof and travel to it.
 - Open settlement details before and after unlocking extraction. With the button available, check that it starts stock Black Market extraction to the selected settlement. Check that heat, an active mission and a race details panel hide the button.
 - Set `FactionItems=0` to hide cyan dots and the stock radar icons for faction items. Set `FactionItems=2` to check cyan dots near undiscovered settlements.
 - With `FactionItems=4`, drive near a faction item in an unfinished settlement. Check the stock radar icon stays hidden until the settlement reaches 100%.
+- With `FactionItems=4` and Kem Kapitan Luk Ya Sian completed on the PDA, drive to the skulls 200 m from the base. Check cyan dots and the stock radar icons show and the signal bars rise, even with a SAM site left. With Diagnostic Logging on, send the "Faction item at" and "Settlement" lines. They show each settlement's required count and checkmark.
+- With `OutsideTargets=2`, find a Baby Panay statue or mobile radar outside a settlement. Check a red dot marks it on the PDA and radar. Destroy it and check the dot clears within a second. Repeat with `OutsideTargets=4` and check the dot appears only once the nearest settlement reaches 100%.
+- With `BridgeLimbos=2`, check orange dots mark bridges. Fly under one, reopen the PDA and send the "Bridge Limbos remain" log count before and after.
 - With `FactionItems=2`, approach a faction item away from other collectibles. Check the radar signal bars appear and rise as you get closer. Turn Faction Item Signal off in the pause menu, resume and check the bars disappear.
 - Start a mission with an objective on the radar. Open the PDA and check a yellow dot marks it at full zoom out and when zoomed in. Complete the objective and check the dot moves or clears within a second. Turn Objective Markers off, resume and check the dot is gone.
 - With Diagnostic Logging on, open the PDA during a mission and send the "Radar-only map icons" lines from `JC2PanauMapTools.log`, especially if an objective has no dot or a dot is not an objective.

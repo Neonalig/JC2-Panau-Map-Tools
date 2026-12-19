@@ -22,6 +22,7 @@
 #include <mutex>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -78,8 +79,11 @@ struct MapCompletion
     std::vector<maptools::Point> world;
     std::vector<maptools::Point> centered;
     std::vector<maptools::Point> factionItems;
+    std::vector<maptools::FactionOwner> factionOwners;
     std::unordered_set<std::uint64_t> shownFactionIcons;
     unsigned outsideRemaining{};
+    unsigned outsideTargets{};
+    unsigned limbosRemaining{};
     unsigned liveCompleted{};
     bool valid{};
 };
@@ -315,7 +319,7 @@ void CheckSnag(const MapCompletion& completion)
     sprintf_s(message, removed ? "Removed the GPS marker at (%.1f, %.1f). Its %s target was collected or destroyed." :
         "Could not remove the GPS marker at (%.1f, %.1f) after its %s target was completed.", snag.x, snag.z,
         snag.kind == maptools::Dot::Faction ? "faction item" : snag.kind == maptools::Dot::Resource ? "pickup" :
-        snag.kind == maptools::Dot::SAM ? "SAM" : "destructible");
+        snag.kind == maptools::Dot::SAM ? "SAM" : snag.kind == maptools::Dot::Limbo ? "Bridge Limbo" : "destructible");
     Log(message);
 }
 
@@ -343,6 +347,8 @@ void RefreshSettings()
         changes += std::string(changes.empty() ? "" : ", ") + "FactionItems=" +
             std::to_string(GetPrivateProfileIntW(L"Map", L"FactionItems", 4, config.c_str())) +
             ", OutsideItems=" + std::to_string(GetPrivateProfileIntW(L"Map", L"OutsideItems", 4, config.c_str())) +
+            ", OutsideTargets=" + std::to_string(GetPrivateProfileIntW(L"Map", L"OutsideTargets", 4, config.c_str())) +
+            ", BridgeLimbos=" + std::to_string(GetPrivateProfileIntW(L"Map", L"BridgeLimbos", 4, config.c_str())) +
             ", ObjectiveMarkers=" + std::to_string(GetPrivateProfileIntW(L"Map", L"ObjectiveMarkers", 1, config.c_str())) +
             ", ShowSAMs=" + std::to_string(GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, config.c_str()));
     const bool logging = mapLog.Enabled();
@@ -381,6 +387,76 @@ void LogRadarOnlyIcons(std::vector<maptools::IconGroup> groups)
     Log((message + ".").c_str());
 }
 
+bool ReadCamera(float& x, float& z)
+{
+    __try
+    {
+        const auto* world = *reinterpret_cast<const BYTE* const*>(image + 0xD919F4);
+        const auto* camera = world ? *reinterpret_cast<const float* const*>(world + 0x10) : nullptr;
+        if (!camera)
+            return false;
+        x = camera[0x54 / 4];
+        z = camera[0x5C / 4];
+        return std::isfinite(x) && std::isfinite(z);
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return false;
+    }
+}
+
+/// <summary>Logs the faction item nearest the camera within 1 km and its owner settlement when either changes.</summary>
+void LogNearestFactionItem(const MapCompletion& completion)
+{
+    static maptools::FactionOwner previous{};
+    float x, z;
+    if (!mapLog.Enabled() || !ReadCamera(x, z))
+        return;
+    const maptools::FactionOwner* nearest = nullptr;
+    float best = 1000.0f * 1000.0f;
+    for (const auto& item : completion.factionOwners)
+    {
+        const float dx = item.x - 16384 - x;
+        const float dz = item.y - 16384 - z;
+        if (dx * dx + dz * dz < best)
+        {
+            best = dx * dx + dz * dz;
+            nearest = &item;
+        }
+    }
+    if (!nearest || (nearest->x == previous.x && nearest->y == previous.y && nearest->settlement == previous.settlement &&
+        nearest->done == previous.done && nearest->total == previous.total && nearest->completed == previous.completed &&
+        nearest->shown == previous.shown))
+        return;
+    previous = *nearest;
+    char message[256];
+    sprintf_s(message, "Faction item at (%.1f, %.1f), %.0f m away, %s. Owner settlement %08X, %s, %u of %u targets, %s.",
+        nearest->x - 16384, nearest->y - 16384, std::sqrt(best), nearest->shown ? "shown" : "hidden", nearest->settlement,
+        nearest->discovered ? "discovered" : "undiscovered", nearest->done, nearest->total,
+        nearest->completed ? "checkmark" : "no checkmark");
+    Log(message);
+}
+
+/// <summary>Logs each settlement whose PDA progress or checkmark changed since the previous snapshot.</summary>
+void LogSettlements(const std::vector<maptools::SettlementStatus>& settlements)
+{
+    static std::unordered_map<std::uint32_t, maptools::SettlementStatus> previous;
+    if (!mapLog.Enabled())
+        return;
+    for (const auto& settlement : settlements)
+    {
+        auto& last = previous[settlement.id];
+        if (last == settlement)
+            continue;
+        last = settlement;
+        char message[160];
+        sprintf_s(message, "Settlement %08X %s, %u of %u required targets, %s.", settlement.id,
+            settlement.discovered ? "discovered" : "undiscovered", settlement.done, settlement.total,
+            settlement.completed ? "checkmark" : "no checkmark");
+        Log(message);
+    }
+}
+
 bool __cdecl PollMapState(const MSG*)
 {
     static ULONGLONG nextCompletion{};
@@ -398,8 +474,11 @@ bool __cdecl PollMapState(const MSG*)
             auto completion = std::make_shared<MapCompletion>();
             completion->world = std::move(targets.points);
             completion->factionItems = std::move(targets.factionItems);
+            completion->factionOwners = std::move(targets.factionOwners);
             completion->shownFactionIcons = std::move(targets.shownFactionIcons);
             completion->outsideRemaining = targets.outsideRemaining;
+            completion->outsideTargets = targets.outsideTargets;
+            completion->limbosRemaining = targets.limbosRemaining;
             completion->liveCompleted = targets.liveCompleted;
             if (targets.valid)
                 LogRadarOnlyIcons(std::move(targets.radarOnlyIcons));
@@ -408,6 +487,9 @@ bool __cdecl PollMapState(const MSG*)
             for (auto& point : completion->centered)
                 point.Center();
             CheckSnag(*completion);
+            LogNearestFactionItem(*completion);
+            if (targets.valid)
+                LogSettlements(targets.settlements);
             mapCompletion.store(std::move(completion));
         }
         catch (...)
@@ -754,7 +836,8 @@ struct Markers
     ULONGLONG updated{};
 
     /// <param name="targets">False while the PDA hides settlement dots at wide zoom. Objectives remain.</param>
-    void Update(float x, float y, float z, float small, float large, bool targets)
+    /// <param name="dots">Settlement dot opacity, 0 to 1.</param>
+    void Update(float x, float y, float z, float small, float large, bool targets, float dots)
     {
         const auto previous = visible.nearest;
         visible.points.clear();
@@ -770,11 +853,11 @@ struct Markers
         const auto width = *reinterpret_cast<const DWORD*>(image + kDisplayWidth);
         const auto height = *reinterpret_cast<const DWORD*>(image + kDisplayHeight);
         const float aspect = width && height ? static_cast<float>(width) / static_cast<float>(height) : 16.0f / 9.0f;
-        visible.Select(points, x, y, z, aspect, targets);
+        visible.Select(points, x, y, z, aspect, targets, dots);
         const auto now = GetTickCount64();
         if (mapLog.Enabled() && now >= nextLog)
         {
-            char message[384];
+            char message[512];
             const auto count = [&](maptools::Dot kind) {
                 return std::count_if(visible.points.begin(), visible.points.end(),
                     [kind](const auto& point) { return point.kind == kind; });
@@ -782,11 +865,13 @@ struct Markers
             const auto outside = std::count_if(visible.points.begin(), visible.points.end(),
                 [](const auto& point) { return point.kind == maptools::Dot::Resource && !point.settlementTarget; });
             sprintf_s(message, "Map camera (%.1f, %.1f, %.1f). Icon scales %.2f, %.2f. Settlement dots %s. "
-                "Showing %td pickups (%td outside settlements), %td destructibles, %td SAMs, %td faction items and "
-                "%td objectives of %zu remaining points. %u outside pickups remain. Live objects excluded %u completed targets.",
+                "Showing %td pickups (%td outside settlements), %td destructibles, %td SAMs, %td faction items, "
+                "%td Bridge Limbos and %td objectives of %zu remaining points. %u outside pickups, %u outside targets and "
+                "%u Bridge Limbos remain. Live objects excluded %u completed targets.",
                 x, y, z, small, large, targets ? "shown" : "hidden", count(maptools::Dot::Resource), outside,
                 count(maptools::Dot::Destructible), count(maptools::Dot::SAM), count(maptools::Dot::Faction),
-                count(maptools::Dot::Objective), points.size(), completion->outsideRemaining, completion->liveCompleted);
+                count(maptools::Dot::Limbo), count(maptools::Dot::Objective), points.size(), completion->outsideRemaining,
+                completion->outsideTargets, completion->limbosRemaining, completion->liveCompleted);
             Log(message);
             if (previous.distanceSquared > visible.tolerance * visible.tolerance)
             {
@@ -821,6 +906,7 @@ int __cdecl GetMapPoint(void* state)
         float radius = 0;
         size_t candidates = 0;
         bool fresh = false;
+        float cameraX{}, cameraY{};
         const maptools::Point* point = nullptr;
         maptools::Point target{};
         if (snapToDots && zoom < 0 && height && std::isfinite(zoom))
@@ -832,6 +918,8 @@ int __cdecl GetMapPoint(void* state)
             // The PDA stops refreshing dots outside the map screens. Ignore the last list then.
             fresh = GetTickCount64() - markers.updated <= 500;
             candidates = markers.visible.points.size();
+            cameraX = markers.visible.cameraX;
+            cameraY = markers.visible.cameraY;
             if (fresh && (point = markers.visible.Closest(x, y, radius)) != nullptr)
                 target = *point;
         }
@@ -843,11 +931,12 @@ int __cdecl GetMapPoint(void* state)
         {
             char message[256];
             if (point)
-                sprintf_s(message, "Snapped the GPS marker from (%.1f, %.1f) to dot kind %d at (%.1f, %.1f). Zoom %.0f, radius %.1f.",
-                    x, y, static_cast<int>(target.kind), target.x, target.y, zoom, radius);
+                sprintf_s(message, "Snapped the GPS marker from (%.1f, %.1f) to dot kind %d at (%.1f, %.1f), opacity %.2f. "
+                    "Camera (%.1f, %.1f, %.0f), radius %.1f.", x, y, static_cast<int>(target.kind), target.x, target.y,
+                    target.opacity, cameraX, cameraY, zoom, radius);
             else
                 sprintf_s(message, "Placed the GPS marker at (%.1f, %.1f) without snapping. Zoom %.0f, radius %.1f, %zu dots, %s.",
-                    x, y, zoom, radius, candidates, !snapToDots ? "snapping off" : fresh ? "none in range" : "dot list stale");
+                    x, y, zoom, radius, candidates, !snapToDots ? "snapping off" : fresh ? "none drawn in range" : "dot list stale");
             Log(message);
         }
         if (point)
@@ -886,7 +975,8 @@ int __cdecl GetMapPoint(void* state)
                 try
                 {
                     // The PDA passes the settlement dot opacity, which reaches zero at wide zoom.
-                    markers.Update(x, y, z, read(state, 6, 0), read(state, 7, 0), read(state, 8, 99) > 0);
+                    const float dots = read(state, 8, 99);
+                    markers.Update(x, y, z, read(state, 6, 0), read(state, 7, 0), dots > 0, dots / 99);
                 }
                 catch (...)
                 {

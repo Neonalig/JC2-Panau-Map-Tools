@@ -100,7 +100,7 @@ initial[12] = {b"clone": clone}
 color = {b"new": lambda self, *rgb: [rgb]}
 execute(setup, initial, {b"Color": color}, setup_keys)
 pool = objects[dots.POOL]
-assert len(pool) == 640 and not any(dot[b"active"] for dot in pool.values())
+assert len(pool) == dots.POOL_SIZE * dots.KINDS and not any(dot[b"active"] for dot in pool.values())
 
 
 def point(game, index, *args):
@@ -108,7 +108,7 @@ def point(game, index, *args):
         # The plugin keeps only objectives once the settlement dot opacity reaches zero.
         assert args == (120, -130, tools["CLOSE_Z"], None, None, 99 - game["alpha"])
         return [game["count"]]
-    return (index, -index, 0.5, (index + game["count"]) % 5)
+    return (index, -index, 0.5, (index + game["count"]) % dots.KINDS)
 
 
 for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 20), (0, 100, 5), (0, 0, 0)]:
@@ -118,11 +118,11 @@ for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 20), (0,
     for slot, dot in pool.items():
         resource, offset = divmod(slot - 1, dots.POOL_SIZE)
         index = offset + 1
-        expected = index <= count and menu in (0, 11) and resource == (index + count) % 5
+        expected = index <= count and menu in (0, 11) and resource == (index + count) % dots.KINDS
         assert dot[b"active"] == expected
         if expected:
             assert dot[b"material"].get(b"diffuse") == (
-                (255, 0, 0), (16, 255, 64), (192, 48, 255), None, (255, 200, 0))[resource]
+                (255, 0, 0), (16, 255, 64), (192, 48, 255), None, (255, 200, 0), (255, 140, 0))[resource]
             opacity = 50 if resource == dots.OBJECTIVE else (99 - alpha) * 0.5
             if resource == 1:
                 assert alpha >= 99 or opacity < dot[b"opacity"] <= 99
@@ -166,8 +166,8 @@ run("arrow_trace", r, {})
 scaled, constants = fragment(lambda code, keys: dots.update(code, keys, tools["scale_icon"](keys, 37)), 2021)
 r = [None] * 54
 r[2], r[6], r[14], r[15], r[18], r[21] = objects, 0, 120, -130, tools["CLOSE_Z"], 0
-execute(scaled, r, {dots.METHOD: point, "count": 3, "alpha": 0}, constants)
-for slot, size in ((513, dots.OBJECTIVE_SCALE), (2, 1.7), (131, 1.35)):
+execute(scaled, r, {dots.METHOD: point, "count": 9, "alpha": 0}, constants)
+for slot, size in ((513, dots.OBJECTIVE_SCALE), (642, 1.7), (3, 1.7), (132, 1.35)):
     x, y, depth = pool[slot][b"scale"]["xyz"]
     assert x == y and isclose(x, size * floor) and depth == 1
 

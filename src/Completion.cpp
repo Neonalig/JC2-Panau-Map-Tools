@@ -22,8 +22,12 @@ struct CompletionSettings {
     bool fog = true, showSAMs = true, objectives = true;
     ItemMode faction = ItemMode::Completed;
     ItemMode outside = ItemMode::Completed;
+    ItemMode outsideTargets = ItemMode::Completed;
+    ItemMode limbos = ItemMode::Completed;
 } completionSettings;
-constexpr size_t kCatalogSize = 5707;
+constexpr size_t kCatalogSize = 6252;
+/// <summary>Static FSM state a SAM site enters when destroyed.</summary>
+constexpr Address kSAMDestroyedState = 0xD90918;
 
 struct Entry
 {
@@ -35,7 +39,7 @@ struct Entry
 
 struct Progress
 {
-    struct Center { DWORD id; float x, y; };
+    struct Center { DWORD id; float x, y; unsigned done, total; bool discovered, completed; };
     struct FactionMarker { float x, y; std::uint64_t key; };
     struct ObjectiveMarker { float x, y; };
     Keys resources, triggers, bits, unset;
@@ -48,6 +52,14 @@ struct Progress
     std::vector<ObjectiveMarker> objectiveMarkers;
     std::vector<maptools::IconGroup> radarOnlyIcons;
     std::unordered_set<std::uint64_t> shownFactionIcons;
+    /// <summary>Catalog settlement IDs. Map icons with other IDs are not settlements. Empty accepts any.</summary>
+    std::unordered_set<DWORD> settlements;
+};
+
+/// <summary>Remaining targets outside every settlement by setting.</summary>
+struct OutsideCounts
+{
+    unsigned items{}, targets{}, limbos{};
 };
 
 std::vector<Entry> LoadCatalog(const std::filesystem::path& file)
@@ -134,6 +146,8 @@ bool LiveBit(Address base, Address object, bool& set)
     case 0x3c54c0: set = Read<BYTE>(object + 0x50) != 0; break;
     case 0x41f980: set = Read<BYTE>(object + 0xd4) != 0; break;
     case 0x4cab50: set = (Read<BYTE>(object + 0x38) & 4) != 0; break;
+    // CSAMSite saves its destroyed flag, which loading sets with the destroyed FSM state.
+    case 0x1ef890: set = Read<BYTE>(object + 0x3c) != 0 || Read<Address>(object + 0x104) == base + kSAMDestroyedState; break;
     case 0x415400:
     {
         if (const auto state = Read<Address>(object + 0xe4))
@@ -231,13 +245,19 @@ bool ReadSettlements(Address icons, Address handler, bool strongholds, bool fog,
                 continue;
             discovered = Read<BYTE>(Read<Address>(handler + 0x18) + id * 0x28 + 8) != 0;
         }
-        progress.centers.push_back({id, Read<float>(icon + 0x10) + 16384, Read<float>(icon + 0x18) + 16384});
-        if (!discovered)
+        if (!progress.settlements.empty() && !progress.settlements.contains(id))
             continue;
         const auto done = Read<WORD>(icon + 0x62);
         const auto total = Read<WORD>(icon + 0x60);
+        // The PDA draws the completed checkmark from icon flag 0x10. The game sets it once the required
+        // count is met or a claimed location loads, which can leave optional targets uncounted.
+        const bool completed = discovered && (Read<DWORD>(icon + 0x30) & 0x10) != 0;
+        progress.centers.push_back({id, Read<float>(icon + 0x10) + 16384, Read<float>(icon + 0x18) + 16384,
+            done, total, discovered, completed});
+        if (!discovered)
+            continue;
         progress.reveal[id] = Reveal(done, total, fog);
-        if (total && done >= total)
+        if (completed)
             progress.completedSettlements.insert(id);
     }
     return true;
@@ -314,6 +334,18 @@ bool Snapshot(Address base, bool fog, bool showSAMs, Progress& progress)
     }
 }
 
+/// <summary>The settlement nearest an item, discovered or not.</summary>
+const Progress::Center* Owner(const Progress& progress, float x, float y)
+{
+    const auto distance = [&](const Progress::Center& center) {
+        const float dx = center.x - x;
+        const float dy = center.y - y;
+        return dx * dx + dy * dy;
+    };
+    const auto owner = std::ranges::min_element(progress.centers, {}, distance);
+    return owner == progress.centers.end() ? nullptr : &*owner;
+}
+
 /// <summary>Opacity of an item by the progress of its nearest settlement, discovered or not.</summary>
 float NearbyOpacity(const Progress& progress, float x, float y, ItemMode mode)
 {
@@ -321,13 +353,8 @@ float NearbyOpacity(const Progress& progress, float x, float y, ItemMode mode)
         return 0;
     if (mode == ItemMode::Always)
         return 1;
-    const auto distance = [&](const Progress::Center& center) {
-        const float dx = center.x - x;
-        const float dy = center.y - y;
-        return dx * dx + dy * dy;
-    };
-    const auto owner = std::ranges::min_element(progress.centers, {}, distance);
-    if (owner == progress.centers.end())
+    const auto* owner = Owner(progress, x, y);
+    if (!owner)
         return 0;
     const auto reveal = progress.reveal.find(owner->id);
     if (reveal == progress.reveal.end())
@@ -350,20 +377,45 @@ void AddFactionItems(std::vector<maptools::Point>& points, Progress& progress, I
     }
 }
 
-/// <summary>Adds uncollected pickups outside every settlement.</summary>
-/// <returns>The number of uncollected outside pickups, shown or not.</returns>
-unsigned AddOutsideItems(std::vector<maptools::Point>& points, const std::vector<Entry>& catalog,
-    const Progress& progress, ItemMode mode)
+/// <summary>Adds remaining pickups, destructibles, SAM sites and Bridge Limbos outside every settlement.</summary>
+/// <returns>The remaining outside targets by setting, shown or not.</returns>
+OutsideCounts AddOutside(std::vector<maptools::Point>& points, const std::vector<Entry>& catalog,
+    Progress& progress, const CompletionSettings& settings)
 {
-    unsigned remaining = 0;
+    OutsideCounts remaining;
     for (const auto& row : catalog)
     {
-        if (row.kind != 'O' || progress.resources.contains(row.key))
+        const Keys* completed;
+        Dot kind;
+        ItemMode mode;
+        unsigned* count;
+        switch (row.kind)
+        {
+        case 'O': completed = &progress.resources; kind = Dot::Resource; mode = settings.outside; count = &remaining.items; break;
+        case 'X': completed = &progress.bits; kind = Dot::Destructible; mode = settings.outsideTargets; count = &remaining.targets; break;
+        case 'Y': completed = &progress.unset; kind = Dot::Destructible; mode = settings.outsideTargets; count = &remaining.targets; break;
+        case 'S':
+            if (!settings.showSAMs)
+                continue;
+            completed = &progress.triggers;
+            kind = Dot::SAM;
+            mode = settings.outsideTargets;
+            count = &remaining.targets;
+            break;
+        case 'L': completed = &progress.unset; kind = Dot::Limbo; mode = settings.limbos; count = &remaining.limbos; break;
+        default: continue;
+        }
+        if (completed->contains(row.key))
             continue;
-        ++remaining;
+        if (row.kind != 'O' && LiveCompletion(progress.base, progress.liveHead, row.key, completed == &progress.unset))
+        {
+            ++progress.liveCompleted;
+            continue;
+        }
+        ++*count;
         const float opacity = NearbyOpacity(progress, row.x, row.y, mode);
         if (opacity > 0.0f)
-            points.push_back({row.x, row.y, Dot::Resource, opacity, row.x, row.y, false});
+            points.push_back({row.x, row.y, kind, opacity, row.x, row.y, false});
     }
     return remaining;
 }
@@ -399,7 +451,7 @@ std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress&
         }
         if (completed->count(row.key))
             continue;
-        if ((completed == &progress.bits || completed == &progress.unset) &&
+        if (completed != &progress.resources &&
             LiveCompletion(progress.base, progress.liveHead, row.key, completed == &progress.unset))
         {
             ++progress.liveCompleted;
@@ -425,9 +477,10 @@ bool maptools::ConfigureFilters(const std::filesystem::path& config)
     const CompletionSettings next{completionSettings.fog,
         GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, config.c_str()) != 0,
         GetPrivateProfileIntW(L"Map", L"ObjectiveMarkers", 1, config.c_str()) != 0,
-        mode(L"FactionItems"), mode(L"OutsideItems")};
+        mode(L"FactionItems"), mode(L"OutsideItems"), mode(L"OutsideTargets"), mode(L"BridgeLimbos")};
     const bool changed = next.faction != completionSettings.faction || next.outside != completionSettings.outside ||
-        next.showSAMs != completionSettings.showSAMs || next.objectives != completionSettings.objectives;
+        next.showSAMs != completionSettings.showSAMs || next.objectives != completionSettings.objectives ||
+        next.outsideTargets != completionSettings.outsideTargets || next.limbos != completionSettings.limbos;
     completionSettings = next;
     return changed;
 }
@@ -451,16 +504,35 @@ maptools::Targets maptools::Remaining() noexcept
             return {};
         const auto game = std::filesystem::path(path).parent_path();
         static const auto catalog = LoadCatalog(game / L"JC2PanauMapTools" / L"settlements.csv");
+        static const auto settlements = [] {
+            std::unordered_set<DWORD> ids;
+            for (const auto& row : catalog)
+                if (row.settlement)
+                    ids.insert(row.settlement);
+            return ids;
+        }();
         Progress progress;
+        progress.settlements = settlements;
         if (catalog.empty() || !Snapshot(reinterpret_cast<Address>(GetModuleHandleW(nullptr)), completionSettings.fog, completionSettings.showSAMs, progress))
             return {};
         targets.points = Filter(catalog, progress, completionSettings.showSAMs);
         AddFactionItems(targets.points, progress, completionSettings.faction);
-        targets.outsideRemaining = AddOutsideItems(targets.points, catalog, progress, completionSettings.outside);
+        const auto outside = AddOutside(targets.points, catalog, progress, completionSettings);
+        targets.outsideRemaining = outside.items;
+        targets.outsideTargets = outside.targets;
+        targets.limbosRemaining = outside.limbos;
         if (completionSettings.objectives)
             AddObjectives(targets.points, progress);
         for (const auto& marker : progress.factionMarkers)
+        {
             targets.factionItems.push_back({marker.x, marker.y, Dot::Faction, 1.0f, marker.x, marker.y, false});
+            const auto* owner = Owner(progress, marker.x, marker.y);
+            targets.factionOwners.push_back({marker.x, marker.y, owner ? owner->id : 0, owner ? owner->done : 0u,
+                owner ? owner->total : 0u, owner && owner->discovered, owner && owner->completed,
+                progress.shownFactionIcons.contains(marker.key)});
+        }
+        for (const auto& center : progress.centers)
+            targets.settlements.push_back({center.id, center.done, center.total, center.discovered, center.completed});
         targets.shownFactionIcons = std::move(progress.shownFactionIcons);
         targets.radarOnlyIcons = std::move(progress.radarOnlyIcons);
         targets.liveCompleted = progress.liveCompleted;
@@ -481,11 +553,16 @@ void maptools::Point::Center()
     centerY = 16384.0f - centerY;
 }
 
-void maptools::VisibleMarkers::Select(const std::vector<Point>& candidates, float x, float y, float z, float aspect, bool targets)
+void maptools::VisibleMarkers::Select(const std::vector<Point>& candidates, float x, float y, float z, float aspect, bool targets,
+    float dots)
 {
     constexpr size_t maxDots = 128;
     points.clear();
     nearest = {};
+    cameraX = x;
+    cameraY = y;
+    cameraZ = z;
+    dotOpacity = std::clamp(dots, 0.0f, 1.0f);
     // The map fits 32768 metres vertically at Z=-39800. Keep a margin for the dot radius.
     const float halfHeight = -z * (16384.0f / 39800.0f);
     for (const auto& point : candidates)
@@ -507,12 +584,19 @@ void maptools::VisibleMarkers::Select(const std::vector<Point>& candidates, floa
 
 const maptools::Point* maptools::VisibleMarkers::Closest(float x, float y, float radius) const
 {
+    // Follow the view ray from the ground point up to the dot plane, as Precise Hover compares icons by angle.
+    const float scale = cameraZ < depth ? (cameraZ - depth) / cameraZ : 1.0f;
+    const float planeX = cameraX + (x - cameraX) * scale;
+    const float planeY = cameraY + (y - cameraY) * scale;
     const Point* closest = nullptr;
-    float limit = radius * radius;
+    float limit = radius * scale * radius * scale;
     for (const auto& point : points)
     {
-        const float dx = point.x - x;
-        const float dy = point.y - y;
+        const float drawn = point.kind == Dot::Objective ? point.opacity : point.opacity * dotOpacity;
+        if (drawn < minimumOpacity)
+            continue;
+        const float dx = point.x - planeX;
+        const float dy = point.y - planeY;
         const float distance = dx * dx + dy * dy;
         if (distance < limit)
         {

@@ -1,6 +1,7 @@
 #include "../src/Completion.cpp"
 #include "../src/Radar.h"
 #include <cstdio>
+#include <string_view>
 
 namespace
 {
@@ -69,6 +70,19 @@ bool CheckLiveObjects()
     Put(table + 0xac, 0x415400u);
     Put(instance + 0xe4, reinterpret_cast<Address>(state));
     state[0x78] = 1;
+    if (!LiveCompletion(0, progress.liveHead, 42, false))
+        return false;
+    // A loaded SAM site counts as destroyed by its flag or its destroyed FSM state.
+    Put(table + 0xac, 0x1ef890u);
+    const std::vector<Entry> sams{{42, 1, 'T', 0, 0}};
+    progress.liveCompleted = 0;
+    if (Filter(sams, progress, true).size() != 1 || LiveCompletion(0, progress.liveHead, 42, false))
+        return false;
+    object[0x3c] = 1;
+    if (!Filter(sams, progress, true).empty() || progress.liveCompleted != 1)
+        return false;
+    object[0x3c] = 0;
+    Put(instance + 0x104, kSAMDestroyedState);
     if (!LiveCompletion(0, progress.liveHead, 42, false))
         return false;
     control[4] = 0;
@@ -210,7 +224,9 @@ bool CheckOutsideItems(const std::vector<Entry>& catalog)
         {3, nearby, 'R', 12, 12, 10, 10}};
     const auto add = [&](ItemMode mode) {
         std::vector<maptools::Point> points;
-        const auto remaining = AddOutsideItems(points, rows, progress, mode);
+        CompletionSettings settings;
+        settings.outside = mode;
+        const auto remaining = AddOutside(points, rows, progress, settings).items;
         return std::pair{points, remaining};
     };
     // Undiscovered settlements hide their outside pickups except with Always.
@@ -235,6 +251,80 @@ bool CheckOutsideItems(const std::vector<Entry>& catalog)
     maptools::VisibleMarkers visible;
     visible.Select({{10, 10, Dot::Resource, 1, 10, 10, false}}, 0, 0, -3400, 1);
     return visible.points.size() == 1 && visible.Opacity(10, 10) == 0;
+}
+
+bool CheckOutsideTargets(const std::vector<Entry>& catalog)
+{
+    const auto count = [&](char kind) { return std::ranges::count(catalog, kind, &Entry::kind); };
+    if (count('X') != 367 || count('Y') != 1 || count('S') != 2 || count('L') != 175)
+        return false;
+    for (const auto& row : catalog)
+        if (std::string_view("XYSL").find(row.kind) != std::string_view::npos &&
+            (row.settlement || row.x != row.centerX || row.y != row.centerY))
+            return false;
+
+    constexpr DWORD nearby = 5;
+    Progress progress;
+    progress.centers = {{nearby, 10, 10}};
+    progress.reveal[nearby] = 0;
+    progress.completedSettlements.insert(nearby);
+    const std::vector<Entry> rows{{1, 0, 'X', 20, 20, 20, 20}, {2, 0, 'Y', 21, 21, 21, 21},
+        {3, 0, 'S', 22, 22, 22, 22}, {4, 0, 'L', 23, 23, 23, 23}};
+    CompletionSettings settings;
+    settings.outside = ItemMode::Never;
+    std::vector<maptools::Point> points;
+    auto remaining = AddOutside(points, rows, progress, settings);
+    if (points.size() != 4 || remaining.targets != 3 || remaining.limbos != 1 || remaining.items ||
+        points[0].kind != Dot::Destructible || points[1].kind != Dot::Destructible || points[2].kind != Dot::SAM ||
+        points[3].kind != Dot::Limbo || std::ranges::any_of(points, &maptools::Point::settlementTarget))
+        return false;
+    // Destroyed targets leave by their save records. Inverted bits clear once done.
+    progress.bits.insert(1);
+    progress.triggers.insert(3);
+    progress.unset.insert(4);
+    settings.showSAMs = false;
+    points.clear();
+    remaining = AddOutside(points, rows, progress, settings);
+    if (points.size() != 1 || points[0].x != 21 || remaining.targets != 1 || remaining.limbos)
+        return false;
+    settings.outsideTargets = ItemMode::Never;
+    points.clear();
+    remaining = AddOutside(points, rows, progress, settings);
+    return points.empty() && remaining.targets == 1;
+}
+
+bool CheckSnapping()
+{
+    // At Z -2000 a dot 1000 units right of the camera is drawn over ground 1027.8 units right.
+    const std::vector<maptools::Point> points{{1000, 0, Dot::Resource, 1, 0, 0}, {1020, 0, Dot::Destructible, 1, 0, 0},
+        {0, 30, Dot::Destructible, 0.2f, 0, 0}, {0, 200, Dot::Objective, 1, 0, 0, false}};
+    maptools::VisibleMarkers visible;
+    visible.Select(points, 0, 0, -2000, 2);
+    const auto* hit = visible.Closest(1027.8f, 0, 15);
+    if (!hit || hit->x != 1000 || !(hit = visible.Closest(1048, 0, 15)) || hit->x != 1020)
+        return false;
+    // Faint dots cannot be selected. The settlement dot fade applies to targets only.
+    if (visible.Closest(0, 30, 15) || !(hit = visible.Closest(0, 205, 15)) || hit->kind != Dot::Objective)
+        return false;
+    visible.Select(points, 0, 0, -2000, 2, true, 0.2f);
+    return !visible.Closest(1027.8f, 0, 15) && visible.Closest(0, 205, 15);
+}
+
+bool CheckSettlementFilter()
+{
+    BYTE icon[256]{}, stray[256]{}, handler[64]{}, owners[80]{};
+    const auto table = reinterpret_cast<Address>(handler);
+    Address list[]{reinterpret_cast<Address>(icon), reinterpret_cast<Address>(stray)};
+    Put(table, reinterpret_cast<Address>(list));
+    Put(table + 4, reinterpret_cast<Address>(list + 2));
+    Put(table + 0x14, 3u);
+    Put(table + 0x18, reinterpret_cast<Address>(owners));
+    Put(reinterpret_cast<Address>(icon) + 0x54, 1u);
+    Put(reinterpret_cast<Address>(stray) + 0x54, 2u);
+    Progress progress;
+    progress.settlements = {1};
+    return ReadSettlements(table, table, false, true, progress) && progress.centers.size() == 1 &&
+        progress.centers[0].id == 1;
 }
 
 bool CheckMarkerOwners()
@@ -347,10 +437,57 @@ bool CheckSettlements(Progress& progress)
     if (!ReadSettlements(table, table, true, true, progress) || progress.reveal[99] != 1 ||
         !progress.completedSettlements.empty())
         return false;
+    // A full count without the PDA checkmark is not complete.
     Put(row + 0x62, WORD{7});
+    Progress counted;
+    if (!ReadSettlements(table, table, false, true, counted) || counted.reveal[1] != 0 ||
+        !counted.completedSettlements.empty())
+        return false;
+    Put(row + 0x30, 0x34u);
     Progress completed;
     return ReadSettlements(table, table, false, true, completed) &&
         completed.reveal[1] == 0 && completed.completedSettlements.contains(1);
+}
+
+bool CheckClaimedBase()
+{
+    // A claimed base keeps optional targets such as SAM sites, which the game leaves out of its count.
+    BYTE icon[256]{}, handler[64]{}, owners[80]{}, marker[64]{}, info[16]{};
+    const auto base = reinterpret_cast<Address>(icon);
+    const auto table = reinterpret_cast<Address>(handler);
+    Address list[]{base};
+    Put(table, reinterpret_cast<Address>(list));
+    Put(table + 4, reinterpret_cast<Address>(list + 1));
+    Put(table + 0x14, 2u);
+    Put(table + 0x18, reinterpret_cast<Address>(owners));
+    owners[48] = 1;
+    Put(base + 0x54, 1u);
+    Put(base + 0x10, 100.0f - 16384);
+    Put(base + 0x18, 100.0f - 16384);
+    Put(base + 0x30, 0x34u);
+    Put(base + 0x60, WORD{23});
+    Put(base + 0x62, WORD{21});
+    Progress progress;
+    if (!ReadSettlements(table, table, false, true, progress) || !progress.completedSettlements.contains(1) ||
+        !progress.centers[0].completed || progress.centers[0].done != 21)
+        return false;
+
+    const auto skull = reinterpret_cast<Address>(marker);
+    Address icons[]{skull};
+    Address skulls[]{reinterpret_cast<Address>(icons), reinterpret_cast<Address>(icons + 1)};
+    Put(skull + 8, reinterpret_cast<Address>(info));
+    Put(skull + 0x10, 300.0f - 16384);
+    Put(skull + 0x18, 100.0f - 16384);
+    Put(skull + 0x30, 0x24u);
+    Put(reinterpret_cast<Address>(info) + 4, WORD{10});
+    std::vector<maptools::Point> points;
+    if (!ReadMapIcons(reinterpret_cast<Address>(skulls), 0, progress))
+        return false;
+    AddFactionItems(points, progress, ItemMode::Completed);
+    const std::vector<Entry> sam{{9, 0, 'S', 120, 100, 120, 100}};
+    CompletionSettings settings;
+    AddOutside(points, sam, progress, settings);
+    return points.size() == 2 && points[0].kind == Dot::Faction && points[1].kind == Dot::SAM && points[1].opacity == 1;
 }
 }
 
@@ -359,7 +496,7 @@ int main(int argc, char** argv)
     if (argc != 2 || !LoadCatalog("missing.csv").empty())
         return 1;
     const auto catalog = LoadCatalog(argv[1]);
-    if (catalog.size() != 5707)
+    if (catalog.size() != kCatalogSize)
         return 1;
     unsigned pickups = 0;
     for (const auto& row : catalog)
@@ -370,7 +507,8 @@ int main(int argc, char** argv)
         if (row.kind == 'F' || static_cast<DWORD>(row.key) == 0xFF07CBB3u)
             return 6;
     }
-    if (pickups != 2181 || !CheckFactionItems() || !CheckOutsideItems(catalog))
+    if (pickups != 2181 || !CheckFactionItems() || !CheckOutsideItems(catalog) || !CheckOutsideTargets(catalog) ||
+        !CheckSettlementFilter() || !CheckClaimedBase())
         return 6;
     if (Reveal(0, 4, true) != 0 || Reveal(2, 4, true) != 0 || Reveal(3, 4, true) < 0.7f ||
         Reveal(4, 4, true) != 0 || Reveal(9, 10, true) != 1 || Reveal(0, 4, false) != 1 || Reveal(4, 4, false) != 0)
@@ -387,13 +525,13 @@ int main(int argc, char** argv)
     if (filtered.size() != 2 || filtered[0].kind != Dot::Resource || filtered[0].x != 11 || filtered[1].kind != Dot::SAM ||
         filtered[0].centerX != 80 || filtered[0].centerY != 160)
         return 4;
-    if (!CheckMarkerOwners() || !CheckClock())
+    if (!CheckMarkerOwners() || !CheckClock() || !CheckSnapping())
         return 5;
     if (!CheckRadar())
         return 7;
     if (!CheckObjectives())
         return 8;
-    std::puts("Checked settlement discovery, completion, save records, outside pickups, objectives, marker ownership, "
-        "radar and map timing.");
+    std::puts("Checked settlement discovery, completion, save records, outside pickups and targets, objectives, "
+        "marker ownership, snapping, radar and map timing.");
     return 0;
 }
