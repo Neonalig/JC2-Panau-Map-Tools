@@ -118,6 +118,34 @@ def snap_waypoint(proto):
     return proto, keys.additions, insert(proto.code, 87, code), 18
 
 
+def snap_gamepad_waypoint(proto):
+    # The controller places the marker at the cursor box. Snap a copy so the box itself stays put.
+    keys = Constants(proto)
+    code = proto.code.copy()
+    x, y = 250 + keys.index(b"coll_box_target_x"), 250 + keys.index(b"coll_box_target_y")
+    reads = {26: (10, x), 27: (11, y), 48: (10, x), 49: (11, y)}
+    if code[20] != abc("GETTABLE", 8, 1, 250 + keys.index(b"debug")) or any(
+            code[pc] != abc("GETTABLE", register, 1, key) for pc, (register, key) in reads.items()):
+        raise ValueError("Stock gamepad waypoint placement changed")
+    # Registers above the stock frame do not survive the later GetWayPoint call. Keep the copy on the state table.
+    snapped = {x: 250 + keys.index(b"snapped_waypoint_x"), y: 250 + keys.index(b"snapped_waypoint_y")}
+    for pc, (register, key) in reads.items():
+        code[pc] = abc("GETTABLE", register, 1, snapped[key])
+    load = keys.load
+    snap = [
+        abc("GETTABLE", 13, 1, x), abc("GETTABLE", 14, 1, y),
+        keys.global_(15, b"Game"), load(16, b"GetMapPointV2"), abc("GETTABLE", 16, 15, 16),
+        load(17, None), abc("EQ", 1, 16, 17), jump(13),
+        abc("MOVE", 17, 15), load(18, -4), abc("MOVE", 19, 13), abc("MOVE", 20, 14),
+        load(21, b"map_cam"), abc("GETTABLE", 21, 2, 21),
+        load(22, b"position"), abc("GETTABLE", 21, 21, 22),
+        load(22, b"z"), abc("GETTABLE", 21, 21, 22),
+        abc("CALL", 16, 6, 3), abc("MOVE", 13, 16), abc("MOVE", 14, 17),
+        abc("SETTABLE", 1, snapped[x], 13), abc("SETTABLE", 1, snapped[y], 14),
+    ]
+    return proto, keys.additions, insert(code, 20, snap, enter=True), 23
+
+
 def icon_click(keys):
     def k(value):
         return 250 + keys.index(value)
@@ -455,7 +483,8 @@ def map_controls(root, settings):
         code[45] = abc("SETTABLE", 1, 250 + keys.index(b"zoom_in_max"), 3)
         code = insert(code, 45, [keys.load(3, CLOSE_Z)])
     changes.append((setup, keys.additions, code, 39))
-    return changes + [snap_waypoint(root.children[20]), hide_stock_faction_icons(root.children[5])]
+    return changes + [snap_gamepad_waypoint(root.children[19]), snap_waypoint(root.children[20]),
+                      hide_stock_faction_icons(root.children[5])]
 
 
 def build(game, source, settings):

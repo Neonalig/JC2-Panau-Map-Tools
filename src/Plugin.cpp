@@ -18,6 +18,7 @@
 #include <cwchar>
 #include <memory>
 #include <mutex>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -36,6 +37,13 @@ constexpr DWORD kCastRay = 0x5A9A50;
 constexpr DWORD kInitCollector = 0x5ACCA0;
 constexpr DWORD kFilterCollector = 0x1EF990;
 constexpr DWORD kCollectorVtable = 0xAB4D74;
+constexpr DWORD kRemoveWaypoint = 0x412320;
+constexpr DWORD kMap = 0xD90C6C;
+constexpr DWORD kHeat = 0xD91710;
+constexpr DWORD kHeatDisplay = 0xD919B8;
+constexpr DWORD kRadarIconSite = 0x4FDCA1;
+constexpr DWORD kRadarIconHide = 0x4FDC74;
+constexpr DWORD kRadarIconKeep = 0x4FDCA6;
 
 using Method = int(__cdecl*)(void*);
 using Register = void(__cdecl*)(void*, const char*, Method);
@@ -59,8 +67,23 @@ struct MapCompletion
 {
     std::vector<maptools::Point> world;
     std::vector<maptools::Point> centered;
+    std::vector<maptools::Point> factionItems;
+    std::unordered_set<std::uint64_t> shownFactionIcons;
     unsigned liveCompleted{};
+    bool valid{};
 };
+
+// A GPS marker placed by snapping to a dot, in game world X and Z.
+struct Snag
+{
+    bool active{};
+    float x{}, z{};
+    maptools::Dot kind{};
+    ULONGLONG placed{};
+};
+
+std::mutex snagLock;
+Snag snag;
 
 std::atomic<std::shared_ptr<const MapCompletion>> mapCompletion;
 
@@ -192,6 +215,78 @@ bool ResolveNearbyWaypoint()
     }
 }
 
+// Returns 1 for an active marker at the position, 0 for a moved or cleared marker and -1 if unreadable.
+int ReadWaypoint(float x, float z)
+{
+    __try
+    {
+        auto* map = *reinterpret_cast<BYTE**>(image + kMap);
+        if (!map)
+            return -1;
+        const auto* marker = map + 0x54;
+        if (!(*reinterpret_cast<const DWORD*>(marker + 0x30) & 4))
+            return 0;
+        const auto* point = reinterpret_cast<const float*>(marker + 0x10);
+        return std::abs(point[0] - x) <= 1.0f && std::abs(point[2] - z) <= 1.0f ? 1 : 0;
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return -1;
+    }
+}
+
+bool RemoveWaypoint()
+{
+    __try
+    {
+        auto* map = *reinterpret_cast<BYTE**>(image + kMap);
+        if (!map)
+            return false;
+        using Remove = void(__thiscall*)(void*);
+        reinterpret_cast<Remove>(image + kRemoveWaypoint)(map + 0x54);
+        return true;
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return false;
+    }
+}
+
+void CheckSnag(const MapCompletion& completion)
+{
+    const std::lock_guard lock(snagLock);
+    // The PDA places the marker after the snap request returns.
+    if (!snag.active || !completion.valid || GetTickCount64() - snag.placed < 1000)
+        return;
+    const int waypoint = ReadWaypoint(snag.x, snag.z);
+    if (waypoint < 0)
+        return;
+    char message[192];
+    if (!waypoint)
+    {
+        snag.active = false;
+        sprintf_s(message, "Released the snapped GPS marker at (%.1f, %.1f) after it moved or was removed.", snag.x, snag.z);
+        Log(message);
+        return;
+    }
+    // Catalog coordinates are world X and Z plus 16384.
+    const float x = snag.x + 16384;
+    const float y = snag.z + 16384;
+    const auto& points = snag.kind == maptools::Dot::Faction ? completion.factionItems : completion.world;
+    const bool remaining = std::ranges::any_of(points, [&](const maptools::Point& point) {
+        return point.kind == snag.kind && std::abs(point.x - x) <= 1.0f && std::abs(point.y - y) <= 1.0f;
+    });
+    if (remaining)
+        return;
+    snag.active = false;
+    const bool removed = RemoveWaypoint();
+    sprintf_s(message, removed ? "Removed the GPS marker at (%.1f, %.1f). Its %s target was collected or destroyed." :
+        "Could not remove the GPS marker at (%.1f, %.1f) after its %s target was completed.", snag.x, snag.z,
+        snag.kind == maptools::Dot::Faction ? "faction item" : snag.kind == maptools::Dot::Resource ? "pickup" :
+        snag.kind == maptools::Dot::SAM ? "SAM" : "destructible");
+    Log(message);
+}
+
 bool __cdecl PollMapState(const MSG*)
 {
     static ULONGLONG nextCompletion{};
@@ -204,11 +299,17 @@ bool __cdecl PollMapState(const MSG*)
         nextCompletion = now + (radarEnabled ? 500 : 1000);
         try
         {
+            auto targets = maptools::Remaining();
             auto completion = std::make_shared<MapCompletion>();
-            completion->world = maptools::Remaining(completion->liveCompleted);
+            completion->world = std::move(targets.points);
+            completion->factionItems = std::move(targets.factionItems);
+            completion->shownFactionIcons = std::move(targets.shownFactionIcons);
+            completion->liveCompleted = targets.liveCompleted;
+            completion->valid = targets.valid;
             completion->centered = completion->world;
             for (auto& point : completion->centered)
                 point.Center();
+            CheckSnag(*completion);
             mapCompletion.store(std::move(completion));
         }
         catch (...)
@@ -347,11 +448,13 @@ struct Markers
 {
     maptools::VisibleMarkers visible;
     ULONGLONG nextLog{};
+    ULONGLONG updated{};
 
     void Update(float x, float y, float z, float small, float large)
     {
         const auto previous = visible.nearest;
         visible.points.clear();
+        updated = GetTickCount64();
         if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || z >= 0)
             return;
 
@@ -408,16 +511,42 @@ int __cdecl GetMapPoint(void* state)
         float y = read(state, 4, 0);
         const float zoom = read(state, 5, 0);
         const auto height = *reinterpret_cast<const DWORD*>(image + kDisplayHeight);
+        float radius = 0;
+        size_t candidates = 0;
+        bool fresh = false;
+        const maptools::Point* point = nullptr;
+        maptools::Point target{};
         if (snapToDots && zoom < 0 && height && std::isfinite(zoom))
         {
-            constexpr float pixels = 8.0f;
-            const float radius = -zoom * (32768.0f / 39800.0f) * pixels / static_cast<float>(height);
+            // Screen pixels at 1080p. The dot meshes are about this wide.
+            constexpr float pixels = 20.0f;
+            radius = -zoom * (32768.0f / 1080.0f / 39800.0f) * pixels;
             const std::lock_guard lock(mutex);
-            if (const auto* point = markers.visible.Closest(x, y, radius))
-            {
-                x = point->x;
-                y = point->y;
-            }
+            // Dots fade out at wide zoom and stop refreshing. Ignore the last list then.
+            fresh = GetTickCount64() - markers.updated <= 500;
+            candidates = markers.visible.points.size();
+            if (fresh && (point = markers.visible.Closest(x, y, radius)) != nullptr)
+                target = *point;
+        }
+        {
+            const std::lock_guard lock(snagLock);
+            snag = {point != nullptr, target.x, -target.y, target.kind, GetTickCount64()};
+        }
+        if (*logPath)
+        {
+            char message[256];
+            if (point)
+                sprintf_s(message, "Snapped the GPS marker from (%.1f, %.1f) to dot kind %d at (%.1f, %.1f). Zoom %.0f, radius %.1f.",
+                    x, y, static_cast<int>(target.kind), target.x, target.y, zoom, radius);
+            else
+                sprintf_s(message, "Placed the GPS marker at (%.1f, %.1f) without snapping. Zoom %.0f, radius %.1f, %zu dots, %s.",
+                    x, y, zoom, radius, candidates, !snapToDots ? "snapping off" : fresh ? "none in range" : "dot list stale");
+            Log(message);
+        }
+        if (point)
+        {
+            x = target.x;
+            y = target.y;
         }
         push(state, x);
         push(state, y);

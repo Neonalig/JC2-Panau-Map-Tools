@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <unordered_map>
@@ -33,7 +34,7 @@ struct Entry
 struct Progress
 {
     struct Center { DWORD id; float x, y; };
-    struct FactionMarker { float x, y; };
+    struct FactionMarker { float x, y; std::uint64_t key; };
     Keys resources, triggers, bits, unset;
     Address base{}, liveHead{};
     unsigned liveCompleted{};
@@ -41,6 +42,7 @@ struct Progress
     std::unordered_set<DWORD> completedSettlements;
     std::vector<Center> centers;
     std::vector<FactionMarker> factionMarkers;
+    std::unordered_set<std::uint64_t> shownFactionIcons;
 };
 
 std::vector<Entry> LoadCatalog(const std::filesystem::path& file)
@@ -253,7 +255,9 @@ bool ReadFactionIcons(Address icons, Progress& progress)
         const auto flags = Read<DWORD>(icon + 0x30);
         if (type < 8 || type > 10 || (flags & 0x25) != 0x24 || (Read<DWORD>(info + 0xC) & 4))
             continue;
-        progress.factionMarkers.push_back({Read<float>(icon + 0x10) + 16384, Read<float>(icon + 0x18) + 16384});
+        const auto x = Read<float>(icon + 0x10);
+        const auto z = Read<float>(icon + 0x18);
+        progress.factionMarkers.push_back({x + 16384, z + 16384, maptools::IconKey(x, z)});
     }
     return true;
 }
@@ -283,7 +287,7 @@ bool Snapshot(Address base, bool fog, bool showSAMs, Progress& progress)
     }
 }
 
-void AddFactionItems(std::vector<maptools::Point>& points, const Progress& progress, FactionItems mode)
+void AddFactionItems(std::vector<maptools::Point>& points, Progress& progress, FactionItems mode)
 {
     if (mode == FactionItems::Never)
         return;
@@ -292,6 +296,7 @@ void AddFactionItems(std::vector<maptools::Point>& points, const Progress& progr
         if (mode == FactionItems::Always)
         {
             points.push_back({marker.x, marker.y, Dot::Faction, 1.0f, marker.x, marker.y});
+            progress.shownFactionIcons.insert(marker.key);
             continue;
         }
         const auto distance = [&](const Progress::Center& center) {
@@ -309,7 +314,10 @@ void AddFactionItems(std::vector<maptools::Point>& points, const Progress& progr
             mode == FactionItems::Completed ? (progress.completedSettlements.contains(owner->id) ? 1.0f : 0.0f) :
             reveal->second;
         if (opacity > 0.0f)
+        {
             points.push_back({marker.x, marker.y, Dot::Faction, opacity, owner->x, owner->y});
+            progress.shownFactionIcons.insert(marker.key);
+        }
     }
 }
 
@@ -358,9 +366,17 @@ void maptools::ConfigureCompletion(const std::filesystem::path& config)
     completionSettings.faction = mode <= static_cast<unsigned>(FactionItems::Completed) ? static_cast<FactionItems>(mode) : FactionItems::Completed;
 }
 
-std::vector<maptools::Point> maptools::Remaining(unsigned& liveCompleted) noexcept
+std::uint64_t maptools::IconKey(float x, float z)
 {
-    liveCompleted = 0;
+    std::uint32_t a, b;
+    std::memcpy(&a, &x, sizeof(a));
+    std::memcpy(&b, &z, sizeof(b));
+    return static_cast<std::uint64_t>(a) << 32 | b;
+}
+
+maptools::Targets maptools::Remaining() noexcept
+{
+    Targets targets;
     try
     {
         wchar_t path[MAX_PATH];
@@ -372,10 +388,14 @@ std::vector<maptools::Point> maptools::Remaining(unsigned& liveCompleted) noexce
         Progress progress;
         if (catalog.empty() || !Snapshot(reinterpret_cast<Address>(GetModuleHandleW(nullptr)), completionSettings.fog, completionSettings.showSAMs, progress))
             return {};
-        auto points = Filter(catalog, progress, completionSettings.showSAMs);
-        AddFactionItems(points, progress, completionSettings.faction);
-        liveCompleted = progress.liveCompleted;
-        return points;
+        targets.points = Filter(catalog, progress, completionSettings.showSAMs);
+        AddFactionItems(targets.points, progress, completionSettings.faction);
+        for (const auto& marker : progress.factionMarkers)
+            targets.factionItems.push_back({marker.x, marker.y, Dot::Faction, 1.0f, marker.x, marker.y});
+        targets.shownFactionIcons = std::move(progress.shownFactionIcons);
+        targets.liveCompleted = progress.liveCompleted;
+        targets.valid = true;
+        return targets;
     }
     catch (...)
     {

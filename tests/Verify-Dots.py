@@ -379,9 +379,43 @@ def verify_stock_zoom(asset):
     return patch_script(asset, tools["STOCK_MAP"], inspect)
 
 
+def verify_snapping(asset):
+    def inspect(root):
+        changes = tools["map_controls"](root, tools["DEFAULTS"] | {"ShrinkIcons": 2})
+        patched = {id(proto): (proto.constants + additions, code) for proto, additions, code, _ in changes}
+        for index, fields in ((19, (b"coll_box_target_x", b"coll_box_target_y")), (20, (b"old_tests_x", b"old_tests_y"))):
+            constants, code = patched[id(root.children[index])]
+            for snap in (True, False):
+                placed, requests = [], []
+                game = {
+                    b"PlaceWayPoint": lambda self, x, z, y: placed.append((x, z)) or (),
+                    b"GetWayPoint": lambda self: (True, 0, 0, 300),
+                    b"g_current_icon_is_settlement": False,
+                    b"play_sound": lambda sound: (),
+                }
+                if snap:
+                    game[dots.METHOD] = lambda self, index, x, y, z: requests.append((index, x, y, z)) or (x + 5, y - 7)
+                state = {b"current_icon": -1, b"debug": False, b"collide_pc": False, fields[0]: 100, fields[1]: 200}
+                owner = {b"waypoint": {b"position": vector()}, b"map_cam": {b"position": {b"z": -6000}}}
+                frame = {b"o": owner, b"v": state}
+                r = [None] * 64
+                r[0] = frame
+                execute(code, r, game, constants)
+                expected = (105, 193) if snap else (100, 200)
+                assert placed == [(expected[0], -expected[1])]
+                assert owner[b"waypoint"][b"position"]["xyz"][:2] == expected, (index, snap, owner[b"waypoint"][b"position"]["xyz"], expected)
+                assert requests == ([(-4, 100, 200, -6000)] if snap else [])
+                assert state[fields[0]] == 100 and state[fields[1]] == 200
+        return []
+
+    return patch_script(asset, tools["STOCK_MAP"], inspect)
+
+
 if len(sys.argv) == 2:
     game = Path(sys.argv[1])
     patch_bundle(read_pda(game), verify_stock_zoom)
+    patch_bundle(read_pda(game), verify_snapping)
     assert tools["build"](game, None, tools["DEFAULTS"] | {"ShrinkIcons": 2})
     print("PASS: stock arrow and icon instructions in all six zoom and shrink combinations.")
+    print("PASS: mouse and controller GPS markers snap to dots.")
 print("PASS: dots, location opacity, timing, mouse controls and fast travel eligibility and dispatch.")

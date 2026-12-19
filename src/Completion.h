@@ -1,8 +1,9 @@
 #pragma once
 
 #include <cstdint>
-#include <vector>
 #include <filesystem>
+#include <unordered_set>
+#include <vector>
 
 namespace maptools
 {
@@ -17,6 +18,22 @@ struct Point
 
     void Center();
 };
+
+/// <summary>Remaining targets read from the save and the live map icons.</summary>
+/// <remarks>Points use catalog coordinates: world X and Z plus 16384.</remarks>
+struct Targets
+{
+    std::vector<Point> points;
+    /// <summary>Every uncollected faction item, whatever the FactionItems setting.</summary>
+    std::vector<Point> factionItems;
+    /// <summary>IconKey of each faction item icon that has a visible dot.</summary>
+    std::unordered_set<std::uint64_t> shownFactionIcons;
+    unsigned liveCompleted{};
+    bool valid{};
+};
+
+/// <summary>Identifies a map icon by its raw world X and Z.</summary>
+std::uint64_t IconKey(float x, float z);
 
 struct VisibleMarkers
 {
@@ -42,6 +59,6 @@ struct MapClock
     float Step(std::int64_t now, std::int64_t frequency);
 };
 
-std::vector<Point> Remaining(unsigned& liveCompleted) noexcept;
+Targets Remaining() noexcept;
 void ConfigureCompletion(const std::filesystem::path& config);
 }
