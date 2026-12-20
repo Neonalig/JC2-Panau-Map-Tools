@@ -3,7 +3,7 @@
     "JC2 Asset Composition": ">=0.8.0"
   },
   "category": "User Interface",
-  "description": "Improve map zoom, markers, navigation and fast travel. Configure options in the in-game Mods menu. Requires JC2 Asset Composition 0.11.0 or later.",
+  "description": "Improve map zoom, markers, navigation and fast travel.",
   "build": {
     "kind": "pda",
     "script": "Build-MapTools.py",
