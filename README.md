@@ -6,6 +6,15 @@ Pan at the screen edges and drag empty space on the PDA and beacon drop maps. Sc
 
 [Install and test](INSTALL.md)
 
+| Dot | Meaning |
+| --- | --- |
+| Red | Destruction target |
+| Green | Resource or pickup |
+| Purple | SAM site |
+| Cyan | Faction item |
+| Yellow | Mission objective |
+| Pink | Bridge Limbo, a bridge not yet flown under |
+
 Enable Radar Dots to show nearby targets on the minimap. Requires JC2 Asset Composition 0.11.0 or later.
 
 3D GPS arrows ahead of you turn red when you travel against them and show further ahead at speed.
