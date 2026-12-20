@@ -1102,7 +1102,7 @@ private:
     const void* behindArrow{};
     DWORD anchorSegment{0xFFFF};
     float anchorParameter{};
-    int direction{};
+    maptools::RouteOrder order;
     std::vector<BYTE*> red, nextRed;
     bool created{}, creationFailed{}, wasAway{};
     float range{}, speed{};
@@ -1148,21 +1148,21 @@ private:
             const float dx = next.x - anchor.x, dz = next.z - anchor.z;
             const float length = std::hypot(dx, dz);
             const float facing = std::hypot(anchor.forwardX, anchor.forwardZ);
-            if (length > 20.0f && facing > 0.0f)
+            const float cosine = length > 0.0f && facing > 0.0f ?
+                (dx * anchor.forwardX + dz * anchor.forwardZ) / (length * facing) : 0.0f;
+            const int before = order.Direction();
+            if (order.Update(dt, length, cosine))
             {
-                const int sign = dx * anchor.forwardX + dz * anchor.forwardZ > 0.0f ? 1 : -1;
-                if (sign != direction)
-                {
-                    char message[128];
-                    sprintf_s(message, "GPS route order runs %s the destination. Extra arrows use %+.0f m steps.",
-                        sign > 0 ? "toward" : "away from", sign * maptools::kArrowSpacing);
-                    Log(message);
-                    if (direction)
-                        nearArrow = nullptr;
-                    direction = sign;
-                }
+                char message[160];
+                sprintf_s(message, "GPS route order runs %s the destination. Extra arrows use %+.0f m steps. "
+                    "Arrow spacing %.0f m, cosine %.2f.", order.Direction() > 0 ? "toward" : "away from",
+                    order.Direction() * maptools::kArrowSpacing, length, cosine);
+                Log(message);
+                if (before)
+                    nearArrow = nullptr;
             }
         }
+        const int direction = order.Direction();
         if (!direction)
             return;
 

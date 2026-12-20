@@ -110,6 +110,34 @@ bool CheckWrongWayVelocity()
     return state.Away() && std::fabs(state.VelocityX() + 20.0f) < 0.1f && state.VelocityZ() == 0.0f;
 }
 
+bool CheckRouteOrder()
+{
+    constexpr float dt = 1.0f / 60.0f;
+    RouteOrder order;
+    // Bunched or sideways arrows never decide the first order.
+    if (order.Update(dt, 30.0f, 1.0f) || order.Update(dt, 75.0f, 0.3f) || order.Direction() != 0)
+        return false;
+    if (!order.Update(dt, 74.0f, 0.95f) || order.Direction() != 1)
+        return false;
+    // Arrows bunched at the route end point any way and are ignored.
+    for (int i = 0; i < 120; ++i)
+        if (order.Update(dt, 20.0f + static_cast<float>(i % 3), -1.0f))
+            return false;
+    // A full-spacing reversal flickering with agreeing samples never switches.
+    for (int i = 0; i < 120; ++i)
+        if (order.Update(dt, 75.0f, i % 2 ? -1.0f : 1.0f))
+            return false;
+    // A sustained reversal switches after one second.
+    float held = 0.0f;
+    while (!order.Update(dt, 75.0f, -0.9f))
+    {
+        held += dt;
+        if (held > 2.0f)
+            return false;
+    }
+    return order.Direction() == -1 && held >= 0.95f;
+}
+
 bool CheckClassify()
 {
     int a, b, c, d;
@@ -155,6 +183,7 @@ int main()
         {"wrong-way hysteresis", CheckWrongWayHysteresis},
         {"wrong-way velocity", CheckWrongWayVelocity},
         {"oncoming arrow course", CheckCourse},
+        {"route order", CheckRouteOrder},
         {"chain step classification", CheckClassify},
         {"extra arrow chain", CheckChain},
     };

@@ -97,6 +97,29 @@ ArrowCourse Course(float playerX, float playerZ, float velocityX, float velocity
     return {along, facing, along > 0.0f && facing < 0.0f};
 }
 
+bool RouteOrder::Update(float dt, float spacing, float cosine)
+{
+    constexpr float kSpacingTolerance = 15.0f;
+    constexpr float kClearCosine = 0.7f;
+    constexpr float kSwitchSeconds = 1.0f;
+    const bool usable = std::fabs(spacing - kArrowSpacing) <= kSpacingTolerance && std::fabs(cosine) >= kClearCosine;
+    const int sign = cosine > 0.0f ? 1 : -1;
+    if (!usable || sign == direction)
+    {
+        held = 0.0f;
+        return false;
+    }
+    if (direction)
+    {
+        held += std::max(dt, 0.0f);
+        if (held < kSwitchSeconds)
+            return false;
+    }
+    direction = sign;
+    held = 0.0f;
+    return true;
+}
+
 ChainStep Classify(const void* nearest, const void* previous, const void* ahead, const void* behind, bool anchorMoved)
 {
     if (!previous)

@@ -62,6 +62,28 @@ struct ArrowCourse
 ArrowCourse Course(float playerX, float playerZ, float velocityX, float velocityZ, float arrowX, float arrowZ,
     float forwardX, float forwardZ);
 
+/// <summary>Infers whether the stock route order runs toward the destination from the near and next arrows.</summary>
+/// <remarks>
+/// Only a full 75 m spacing pointing clearly along or against the near arrow counts, which skips arrows bunched at the
+/// route end and across sharp bends. A known order changes after one second of agreeing samples.
+/// </remarks>
+class RouteOrder
+{
+public:
+    /// <param name="dt">Seconds since the previous update.</param>
+    /// <param name="spacing">Metres between the near arrow and the next arrow in route order.</param>
+    /// <param name="cosine">Cosine between that offset and the direction the near arrow points.</param>
+    /// <returns>True when the direction changed.</returns>
+    bool Update(float dt, float spacing, float cosine);
+
+    /// <summary>1 toward the destination, -1 away from it, 0 before the first usable sample.</summary>
+    int Direction() const { return direction; }
+
+private:
+    int direction{};
+    float held{};
+};
+
 /// <summary>How the stock arrow chain moved since the previous update.</summary>
 enum class ChainStep
 {
