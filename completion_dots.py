@@ -22,8 +22,6 @@ def loop(register, body):
 
 
 def setup(code, keys):
-    if code[687] & 63 != abc("FORLOOP", 0):
-        raise ValueError("Stock PDA mesh pool changed")
     load = keys.load
     clone = [
         load(20, b"clone"), abc("SELF", 18, 12, 20),
@@ -73,8 +71,6 @@ def setup(code, keys):
 
 
 def update(code, keys, scale=()):
-    if code[2021] & 63 != abc("LOADK", 0):
-        raise ValueError("Stock PDA icon loop changed")
     load = keys.load
     # R14/15 are the map camera coordinates, R18 is zoom and R21 settlement opacity.
     # R25 is the settlement dot opacity. The plugin returns only objectives once it reaches zero.

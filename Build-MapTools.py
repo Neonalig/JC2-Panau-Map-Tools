@@ -40,8 +40,6 @@ class Constants:
 
 def mouse_controls(root):
     proto = root.children[4]
-    if proto.code[314] != abc("EQ", 0, 18, 250 + proto.constants.index(0.0)):
-        raise ValueError("Stock mouse controls changed")
     # Extraction uses the same map coordinates and empty-space drag as the PDA.
     extra = [abc("EQ", 1, 18, 250 + proto.constants.index(11.0)), jump(2)]
     return [(proto, [], insert(proto.code, 314, extra), 32)]
@@ -53,13 +51,9 @@ def icon_mouse(root, drag):
     proto = root.children[9]
     keys = Constants(proto)
     code = proto.code.copy()
-    if code[129] != keys.load(18, 1) or code[179] != keys.global_(24, b"UI_CLICK_LEFT_DOWN"):
-        raise ValueError("Stock icon mouse dispatch changed")
     if drag:
         code[129] = keys.load(18, 2)
         code = insert(code, 122, icon_click(keys), enter=True)
-    if code[88] != abc("MOVE", 15, 21) or code[89] != abc("MOVE", 7, 19):
-        raise ValueError("Stock icon hit selection changed")
     code = insert(code, 88, rank_icon_hit(keys))
     code = insert(code, 44, hover_mode(keys))
     return [(proto, keys.additions, code, 28)]
@@ -103,8 +97,6 @@ def rank_icon_hit(keys):
 
 def snap_waypoint(proto):
     keys = Constants(proto)
-    if proto.code[87] != abc("MOVE", 7, 9):
-        raise ValueError("Stock waypoint placement changed")
     load = keys.load
     code = [
         keys.global_(10, b"Game"), load(11, b"GetMapPointV2"), abc("GETTABLE", 11, 10, 11),
@@ -124,9 +116,6 @@ def snap_gamepad_waypoint(proto):
     code = proto.code.copy()
     x, y = 250 + keys.index(b"coll_box_target_x"), 250 + keys.index(b"coll_box_target_y")
     reads = {26: (10, x), 27: (11, y), 48: (10, x), 49: (11, y)}
-    if code[20] != abc("GETTABLE", 8, 1, 250 + keys.index(b"debug")) or any(
-            code[pc] != abc("GETTABLE", register, 1, key) for pc, (register, key) in reads.items()):
-        raise ValueError("Stock gamepad waypoint placement changed")
     # Registers above the stock frame do not survive the later GetWayPoint call. Keep the copy on the state table.
     snapped = {x: 250 + keys.index(b"snapped_waypoint_x"), y: 250 + keys.index(b"snapped_waypoint_y")}
     for pc, (register, key) in reads.items():
@@ -319,11 +308,7 @@ def arrow_trace(keys):
 
 def fixed_icons(code, keys, scale):
     # Stock skips slot zero via icon_zoomscale[0] == nil. Only 1..no_icons have meshes.
-    if code[2021] != keys.load(22, 0):
-        raise ValueError("Stock icon loop start changed")
     code[2021] = keys.load(22, 1)
-    if code[2029] != abc("EQ", 0, 25, 26) or code[2030] & 63 != abc("JMP", 0):
-        raise ValueError("Stock fixed icon branch changed")
     fixed = [
         keys.global_(25, b"type"), keys.load(26, 13), keys.load(27, 4),
         abc("EQ", 0, 25, 26), jump(1), keys.load(27, 2.2),
@@ -344,14 +329,10 @@ def settlement_fade(code, keys, closer, shrink):
         shrink = 0
 
     if shrink:
-        if code[2427] != keys.load(28, b"rico") or code[2431] != abc("MOVE", 30, 27):
-            raise ValueError("Stock player arrow scale changed")
         code = insert(code, 2435, arrow_trace(keys))
         code = insert(code, 2427, scale_icon(keys, 27, 4.5 * (1 - STOCK_CLOSE_Z * 0.0002)))
     if shrink == 2:
         # Scale before the mission animation and menu multipliers.
-        if code[2267] >> 24 != 24 or code[2004] >> 24 != 20:
-            raise ValueError("Stock map icon scale changed")
         code = insert(code, 2267, scale_icon(keys, 23, 22 - STOCK_CLOSE_Z * 0.00024))
     # R21 is free between the clouds update and the end of the icon loop.
     opacity = [
@@ -363,8 +344,6 @@ def settlement_fade(code, keys, closer, shrink):
         abc("MUL", 21, 21, 250 + keys.index(99.0)),
     ]
     # The stock settlement branch covers legend IDs 5 to 13. Dot markers use ID 14.
-    if code[2117] != abc("LT", 0, 25, 250 + keys.index(14.0)):
-        raise ValueError("Stock settlement filter changed")
     code = insert(code, 2130, location_opacity(keys), enter=True)
     if shrink == 2:
         code = fixed_icons(code, keys, scale_icon(keys, 27))
@@ -432,8 +411,6 @@ def cursor_zoom(keys):
 
 def hide_stock_faction_icons(proto):
     keys = Constants(proto)
-    if proto.code[331] != abc("GETTABLE", 29, 1, 250 + keys.index(b"icon_type")):
-        raise ValueError("Stock PDA icon table changed")
     code = [keys.load(36, 13), abc("EQ", 0, 20, 36), jump(1), keys.load(20, 0)]
     return proto, keys.additions, insert(proto.code, 331, code), 38
 
@@ -447,8 +424,6 @@ def map_controls(root, settings):
     code = update.code.copy()
     closer = settings["CloserZoom"] or settings["FogOfWar"]
     code = settlement_fade(code, keys, closer, settings["ShrinkIcons"])
-    if code[803] != jump(29):
-        raise ValueError("Stock overlapping icon scan changed")
     code = insert(code, 803, [
         keys.global_(39, b"g_pc_precise_hover"), keys.load(40, 1),
         abc("EQ", 1, 39, 40), jump(84),
@@ -456,30 +431,20 @@ def map_controls(root, settings):
     if closer:
         # The update compares the proposed camera Z, then reloads the limit on overshoot.
         for pc, register in ((635, 23), (638, 22)):
-            if code[pc] != abc("GETTABLE", register, 1, 250 + keys.index(b"zoom_in_max")):
-                raise ValueError("Stock map zoom clamp changed")
             code[pc] = keys.load(register, CLOSE_Z)
 
     if settings["CursorZoom"]:
-        if code[684] != abc("DIV", 28, 23, 250 + keys.index(0.015625)):
-            raise ValueError("Stock map cursor projection changed")
         code = insert(code, 684, cursor_zoom(keys), enter=True)
-    if code[632] != abc("MUL", 23, 17, 3):
-        raise ValueError("Stock zoom timing changed")
     code = insert(code, 633, mouse_zoom(keys, settings))
     if settings["EdgePan"]:
         code = insert(code, 584, edge_pan(keys, settings["CursorZoom"]), enter=True)
     if settings["FrameRateFix"]:
-        if code[2] != keys.global_(3, b"pda_time_diff"):
-            raise ValueError("Stock PDA timing changed")
         code = insert(code, 3, frame_delta(keys))
     changes.append((update, keys.additions, code, 54))
 
     keys = Constants(setup)
     code = completion_dots.setup(setup.code.copy(), keys)
     if closer:
-        if code[45] != abc("SETTABLE", 1, 250 + keys.index(b"zoom_in_max"), 250 + keys.index(STOCK_CLOSE_Z)):
-            raise ValueError("Stock map zoom limit changed")
         code[45] = abc("SETTABLE", 1, 250 + keys.index(b"zoom_in_max"), 3)
         code = insert(code, 45, [keys.load(3, CLOSE_Z)])
     changes.append((setup, keys.additions, code, 39))

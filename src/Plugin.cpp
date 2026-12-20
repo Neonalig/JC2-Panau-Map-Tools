@@ -17,6 +17,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <cwchar>
 #include <memory>
@@ -168,6 +169,33 @@ void Log(const char* message)
     mapLog.Write(message);
 }
 
+/// Returns where the CALL at a site leads, or stock when the site holds another instruction.
+/// <remarks>Logs a line when another mod's hook already owns the call.</remarks>
+BYTE* ChainCall(BYTE* site, BYTE* stock, const char* name)
+{
+    BYTE* target = stock;
+    if (*site == 0xE8)
+    {
+        std::int32_t displacement{};
+        std::memcpy(&displacement, site + 1, sizeof(displacement));
+        target = site + 5 + displacement;
+    }
+    if (target != stock)
+    {
+        char message[128];
+        sprintf_s(message, "The %s call at %p already leads to %p. Chained to it.", name, site, target);
+        Log(message);
+    }
+    return target;
+}
+
+/// Callees the hooks forward to: the stock function, or another mod's hook found at the site.
+BYTE* nextRegister;
+BYTE* nextPlaceWaypoint;
+BYTE* nextRadarUpdate;
+BYTE* nextArrowUpdate;
+BYTE* nextArrowHide[3];
+
 const wchar_t* StartupLog()
 {
     return mapLog.Enabled() ? mapLog.Path() : nullptr;
@@ -222,7 +250,7 @@ void __fastcall PlaceWaypoint(void* game, void*, float x, float z, float altitud
     const jc2::HandlerScope handler("PanauMapTools::PlaceWaypoint");
     const std::lock_guard lock(waypointLock);
     using Place = void(__thiscall*)(void*, float, float, float);
-    reinterpret_cast<Place>(image + kPlaceWaypoint)(game, x, z, altitude);
+    reinterpret_cast<Place>(nextPlaceWaypoint)(game, x, z, altitude);
     waypointNeedsSurface = rooftopMarkers;
     waypointX = x;
     waypointZ = z;
@@ -534,12 +562,10 @@ bool WatchMapState()
 
 bool InstallWaypointSurface()
 {
-    if (std::memcmp(image + kCastRay, "\x53\x8b\xdc\x83\xec\x08\x83\xe4\xf0", 9) ||
-        std::memcmp(image + kInitCollector, "\x55\x8b\xec\xf3\x0f\x10\x05", 7) ||
-        std::memcmp(image + kFilterCollector, "\x55\x8b\xec\x80\x7d\x08\x00", 7))
-        return false;
+    constexpr DWORD site = 0xA3ABC3;
+    nextPlaceWaypoint = ChainCall(image + (site - 0x400000), image + kPlaceWaypoint, "waypoint placement");
     jc2::Patch sites[]{
-        {0xA3ABC3, reinterpret_cast<const void*>(&PlaceWaypoint), 0xE8, {0xE8, 0x08, 0x60, 0xBA, 0xFF}, 5},
+        {site, reinterpret_cast<const void*>(&PlaceWaypoint), 0xE8, {}, 5},
     };
     jc2::HookTiming timing;
     return jc2::WriteGameplayPatches(image, sites, true, timing);
@@ -615,13 +641,11 @@ bool InstallRadarIconFilter()
     radarIconHide = reinterpret_cast<DWORD>(image + (kRadarIconHide - 0x400000));
     radarIconKeep = reinterpret_cast<DWORD>(image + (kRadarIconKeep - 0x400000));
     jc2::Patch sites[]{
-        {kRadarIconSite, reinterpret_cast<const void*>(&RadarIconFilter), 0xE9, {0xF3, 0x0F, 0x7E, 0x46, 0x10}, 5},
+        {kRadarIconSite, reinterpret_cast<const void*>(&RadarIconFilter), 0xE9, {}, 5},
     };
     jc2::HookTiming timing;
-    const bool installed = !std::memcmp(image + (kRadarIconHide - 0x400000), "\x8b\x4e\x0c\x3b\xcb", 5) &&
-        !std::memcmp(image + (kRadarIconKeep - 0x400000), "\x8b\x46\x18\x8b\x4e\x08", 6) &&
-        jc2::WriteGameplayPatches(image, sites, true, timing);
-    Log(installed ? "Installed the radar faction item filter." : "Skipped the radar faction item filter. The radar icon loop changed.");
+    const bool installed = jc2::WriteGameplayPatches(image, sites, true, timing);
+    Log(installed ? "Installed the radar faction item filter." : "Could not write the radar faction item filter.");
     return installed;
 }
 
@@ -689,12 +713,11 @@ bool InstallSignalFilter()
     signalLimit = reinterpret_cast<DWORD>(image + (kSignalLimit - 0x400000));
     signalResume = reinterpret_cast<DWORD>(image + (kSignalResume - 0x400000));
     jc2::Patch sites[]{
-        {kSignalSite, reinterpret_cast<const void*>(&SignalFilter), 0xE9, {0xF3, 0x0F, 0x10, 0x05, 0xE8}, 5},
+        {kSignalSite, reinterpret_cast<const void*>(&SignalFilter), 0xE9, {}, 5},
     };
     jc2::HookTiming timing;
-    const bool installed = !std::memcmp(image + (kSignalSite - 0x400000), "\xf3\x0f\x10\x05\xe8\xc2\xeb\x00\x33\xc0", 10) &&
-        jc2::WriteGameplayPatches(image, sites, true, timing);
-    Log(installed ? "Installed the faction item collectible signal." : "Skipped the faction item signal. The collectible scan changed.");
+    const bool installed = jc2::WriteGameplayPatches(image, sites, true, timing);
+    Log(installed ? "Installed the faction item collectible signal." : "Could not write the faction item signal.");
     return installed;
 }
 
@@ -824,7 +847,7 @@ void CaptureRadar(const BYTE* minimap)
 bool __fastcall UpdateRadar(BYTE* minimap, void*, DWORD tick)
 {
     using Update = bool(__thiscall*)(BYTE*, DWORD);
-    const bool result = reinterpret_cast<Update>(image + kRadarUpdate)(minimap, tick);
+    const bool result = reinterpret_cast<Update>(nextRadarUpdate)(minimap, tick);
     const jc2::HandlerScope handler("PanauMapTools::UpdateRadar");
     try
     {
@@ -839,11 +862,16 @@ bool __fastcall UpdateRadar(BYTE* minimap, void*, DWORD tick)
 
 bool InstallRadar()
 {
-    auto* update = image + kRadarUpdate;
-    const bool installed = !std::memcmp(update, "\x55\x8b\xec\x83\xec\x08\xa1", 7) &&
-        !std::memcmp(update + 0xc7, "\x5f\x5e\xb0\x01\x5b\x8b\xe5\x5d\xc2\x04\x00", 11) &&
-        jc2::ReplaceCallback(reinterpret_cast<void**>(image + kRadarSlot), update, reinterpret_cast<void*>(UpdateRadar));
-    Log(installed ? "Installed the radar callback." : "Skipped radar dots. The minimap callback changed.");
+    auto** slot = reinterpret_cast<void**>(image + kRadarSlot);
+    nextRadarUpdate = static_cast<BYTE*>(*slot);
+    if (nextRadarUpdate != image + kRadarUpdate)
+    {
+        char message[96];
+        sprintf_s(message, "The minimap slot already leads to %p. Chained to it.", nextRadarUpdate);
+        Log(message);
+    }
+    const bool installed = jc2::ReplaceCallback(slot, nextRadarUpdate, reinterpret_cast<void*>(UpdateRadar));
+    Log(installed ? "Installed the radar callback." : "Could not replace the minimap callback.");
     return installed;
 }
 
@@ -1261,7 +1289,7 @@ GpsArrows gpsArrows;
 void __fastcall UpdateGpsArrows(BYTE* guide, void*, float dt, void* position)
 {
     using Update = void(__thiscall*)(BYTE*, float, void*);
-    reinterpret_cast<Update>(Va(kArrowUpdate))(guide, dt, position);
+    reinterpret_cast<Update>(nextArrowUpdate)(guide, dt, position);
     const jc2::HandlerScope handler("PanauMapTools::UpdateGpsArrows");
     try
     {
@@ -1273,21 +1301,26 @@ void __fastcall UpdateGpsArrows(BYTE* guide, void*, float dt, void* position)
     }
 }
 
+template<int Site>
 void __fastcall HideGpsArrows(BYTE* guide)
 {
     using Hide = void(__thiscall*)(BYTE*);
-    reinterpret_cast<Hide>(Va(kArrowHide))(guide);
+    reinterpret_cast<Hide>(nextArrowHide[Site])(guide);
     const jc2::HandlerScope handler("PanauMapTools::HideGpsArrows");
     gpsArrows.Hide(guide);
 }
 
 bool InstallGpsArrows()
 {
+    constexpr DWORD hideSites[]{0x540566, 0x540597, 0x5405B9};
+    nextArrowUpdate = ChainCall(Va(kArrowUpdateSite), Va(kArrowUpdate), "GPS arrow update");
+    for (int i = 0; i < 3; ++i)
+        nextArrowHide[i] = ChainCall(Va(hideSites[i]), Va(kArrowHide), "GPS arrow hide");
     jc2::Patch sites[]{
-        {kArrowUpdateSite, reinterpret_cast<const void*>(&UpdateGpsArrows), 0xE8, {0xE8, 0xAE, 0xB8, 0x21, 0x00}, 5},
-        {0x540566, reinterpret_cast<const void*>(&HideGpsArrows), 0xE8, {0xE8, 0x35, 0xD3, 0x1A, 0x00}, 5},
-        {0x540597, reinterpret_cast<const void*>(&HideGpsArrows), 0xE8, {0xE8, 0x04, 0xD3, 0x1A, 0x00}, 5},
-        {0x5405B9, reinterpret_cast<const void*>(&HideGpsArrows), 0xE8, {0xE8, 0xE2, 0xD2, 0x1A, 0x00}, 5},
+        {kArrowUpdateSite, reinterpret_cast<const void*>(&UpdateGpsArrows), 0xE8, {}, 5},
+        {hideSites[0], reinterpret_cast<const void*>(&HideGpsArrows<0>), 0xE8, {}, 5},
+        {hideSites[1], reinterpret_cast<const void*>(&HideGpsArrows<1>), 0xE8, {}, 5},
+        {hideSites[2], reinterpret_cast<const void*>(&HideGpsArrows<2>), 0xE8, {}, 5},
     };
     jc2::HookTiming timing;
     const bool installed = jc2::WriteGameplayPatches(image, sites, true, timing);
@@ -1527,30 +1560,14 @@ int __cdecl CanMapExtract(void* state)
 void __cdecl RegisterMethods(void* state, const char* name, Method cursor)
 {
     const jc2::HandlerScope handler("PanauMapTools::RegisterMethods");
+    reinterpret_cast<Register>(nextRegister)(state, name, cursor);
     const auto add = reinterpret_cast<Register>(image + kRegisterMethod);
-    add(state, name, cursor);
     add(state, "GetMapPointV2", GetMapPoint);
     add(state, "GetMapDelta", GetMapDelta);
     add(state, "CanMapExtract", CanMapExtract);
     Log("Registered the map markers, timing and extraction methods.");
 }
 
-bool SupportedGame()
-{
-    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
-    if (!dos || dos->e_magic != IMAGE_DOS_SIGNATURE)
-        return false;
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(image + dos->e_lfanew);
-    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
-        nt->FileHeader.TimeDateStamp != 0x4C1B5791 || nt->OptionalHeader.SizeOfImage != 0x10D2000)
-        return false;
-
-    const auto* call = image + kRegisterCursor;
-    return !std::memcmp(call - 1, "\x56\xe8\x9a\xa5\x4e\x00", 6) &&
-        !std::memcmp(image + kRegisterMethod, "\x8b\x44\x24\x08\x56\x8b\x74\x24\x08", 9) &&
-        !std::memcmp(image + kReadNumber, "\x51\x56\x8b\x74\x24\x0c\x57\x56", 8) &&
-        !std::memcmp(image + kPushNumber, "\xd9\x44\x24\x08\x8b\x44\x24\x04", 8);
-}
 }
 
 extern "C" __declspec(dllexport) void __cdecl InitializeASI()
@@ -1559,11 +1576,7 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
         return;
     Configure();
     image = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
-    if (!SupportedGame())
-    {
-        Log("Unsupported executable or modified Lua registration.");
-        return;
-    }
+    nextRegister = ChainCall(image + kRegisterCursor, image + kRegisterMethod, "Lua cursor registration");
     auto* operand = image + kRegisterCursor + 1;
     const DWORD offset = reinterpret_cast<DWORD>(&RegisterMethods) - reinterpret_cast<DWORD>(operand + 4);
     DWORD protection{};

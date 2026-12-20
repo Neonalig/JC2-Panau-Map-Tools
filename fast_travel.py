@@ -93,8 +93,6 @@ def patch(root, constants):
     setup, update, close, reset = (root.children[i] for i in (1, 3, 8, 9))
     click = setup.children[0]
     setup_keys = constants(setup)
-    if setup.code[561] != abc("SELF", 8, 0, rk(setup_keys, b"reset")):
-        raise ValueError("Stock location details setup changed")
     changes = [(setup, setup_keys.additions, insert(setup.code, 561, build_button(setup_keys)), 18)]
     keys = constants(update)
     update_code = insert(update.code, 133, show_button(keys, 2, 6, False), enter=True)

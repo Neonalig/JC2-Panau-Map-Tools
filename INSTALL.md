@@ -66,7 +66,7 @@ FogOfWar=1
 - `FogOfWar` reveals remaining targets above 50% location completion. Dots reach full brightness at 85%. Zoom in to fade the location icon and see the targets at their map positions.
 - With `FogOfWar=0`, discovered settlements show remaining targets even at 0% completion. With `CloserZoom=0`, zoom through the last 20% of the original range to reveal dots.
 
-Green collectible dots brighten faster than red destructible dots. The map shows up to 128 nearby dots at once. Only locations with visible settlement targets fade. Missions and races keep their icons. Enable Diagnostic Logging in the Mods menu and resume to collect `JC2PanauMapTools.log` and `JC2AssetComposition.log` for troubleshooting.
+Green collectible dots brighten faster than red destructible dots. The map shows up to 128 nearby dots at once. Only locations with visible settlement targets fade. Missions and races keep their icons. Enable Diagnostic Logging in the Mods menu and resume to collect `JC2PanauMapTools.log` and `JC2AssetComposition.log` for troubleshooting. A `Chained to it` line names a hook another mod placed first. Both mods keep running.
 
 ## Mods Menu Checks
 
