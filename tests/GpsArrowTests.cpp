@@ -74,6 +74,42 @@ bool CheckWrongWayHysteresis()
     return !state.Away();
 }
 
+bool Near(float a, float b)
+{
+    return std::fabs(a - b) < 0.001f;
+}
+
+bool CheckCourse()
+{
+    // Travelling along +X against a route whose arrows point along -X.
+    const auto ahead = Course(0.0f, 0.0f, 20.0f, 0.0f, 50.0f, 10.0f, -1.0f, 0.0f);
+    if (!ahead.oncoming || !Near(ahead.along, 50.0f) || !Near(ahead.facing, -1.0f))
+        return false;
+    // Arrows already passed point on toward the destination and stay the stock colour.
+    const auto behind = Course(0.0f, 0.0f, 20.0f, 0.0f, -50.0f, 0.0f, -1.0f, 0.0f);
+    if (behind.oncoming || !Near(behind.along, -50.0f) || !Near(behind.facing, -1.0f))
+        return false;
+    // An arrow ahead pointing the way you travel is not oncoming, whatever its length.
+    const auto along = Course(0.0f, 0.0f, 20.0f, 0.0f, 50.0f, 0.0f, 2.0f, 0.0f);
+    if (along.oncoming || !Near(along.facing, 1.0f))
+        return false;
+    // Diagonal travel measures along the velocity.
+    const auto diagonal = Course(10.0f, 10.0f, 3.0f, 4.0f, 13.0f, 14.0f, -0.6f, -0.8f);
+    if (!diagonal.oncoming || !Near(diagonal.along, 5.0f) || !Near(diagonal.facing, -1.0f))
+        return false;
+    const auto stopped = Course(0.0f, 0.0f, 0.0f, 0.0f, 50.0f, 0.0f, -1.0f, 0.0f);
+    const auto pointless = Course(0.0f, 0.0f, 20.0f, 0.0f, 50.0f, 0.0f, 0.0f, 0.0f);
+    return !stopped.oncoming && stopped.along == 0.0f && !pointless.oncoming;
+}
+
+bool CheckWrongWayVelocity()
+{
+    WrongWay state;
+    float x = 0;
+    Drive(state, x, -20.0f, 2.0f);
+    return state.Away() && std::fabs(state.VelocityX() + 20.0f) < 0.1f && state.VelocityZ() == 0.0f;
+}
+
 bool CheckClassify()
 {
     int a, b, c, d;
@@ -117,6 +153,8 @@ int main()
         {"look-ahead distance", CheckLookAhead},
         {"wrong-way detection", CheckWrongWay},
         {"wrong-way hysteresis", CheckWrongWayHysteresis},
+        {"wrong-way velocity", CheckWrongWayVelocity},
+        {"oncoming arrow course", CheckCourse},
         {"chain step classification", CheckClassify},
         {"extra arrow chain", CheckChain},
     };

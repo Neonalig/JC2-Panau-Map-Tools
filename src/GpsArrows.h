@@ -35,11 +35,32 @@ public:
     bool Away() const { return away; }
     float Speed() const;
     float Heading() const { return heading; }
+    /// <summary>Smoothed velocity in metres per second.</summary>
+    float VelocityX() const { return velocityX; }
+    float VelocityZ() const { return velocityZ; }
 
 private:
     bool away{}, tracked{};
     float lastX{}, lastZ{}, velocityX{}, velocityZ{}, heading{1.0f};
 };
+
+/// <summary>Where an arrow sits relative to the player's travel.</summary>
+struct ArrowCourse
+{
+    /// <summary>Metres ahead of the player along the travel direction. Negative is behind.</summary>
+    float along;
+    /// <summary>Cosine between the arrow and the travel direction. Negative points back at the player.</summary>
+    float facing;
+    /// <summary>True when the arrow is ahead and points back against the travel direction.</summary>
+    bool oncoming;
+};
+
+/// <summary>Measures an arrow against the player's position and velocity.</summary>
+/// <param name="forwardX">World X of the direction the arrow points.</param>
+/// <param name="forwardZ">World Z of the same direction.</param>
+/// <returns>All zero and not oncoming when the player or the arrow has no direction.</returns>
+ArrowCourse Course(float playerX, float playerZ, float velocityX, float velocityZ, float arrowX, float arrowZ,
+    float forwardX, float forwardZ);
 
 /// <summary>How the stock arrow chain moved since the previous update.</summary>
 enum class ChainStep

@@ -59,7 +59,6 @@ constexpr DWORD kArrowUpdate = 0x81E680;
 constexpr DWORD kArrowHide = 0x6ED8A0;
 constexpr DWORD kCreateArrows = 0x7DDDD0;
 constexpr DWORD kPlaceArrow = 0x7B5D30;
-constexpr DWORD kTintArrow = 0x7B93E0;
 constexpr DWORD kActivateObject = 0x878D40;
 
 using Method = int(__cdecl*)(void*);
@@ -900,8 +899,13 @@ constexpr DWORD kArrowState = 0xC0;
 constexpr DWORD kFadeIn = 0, kFadeOut = 1, kShown = 2, kHidden = 3;
 constexpr unsigned kExtraBlocks = 3;
 constexpr unsigned kExtraArrows = kExtraBlocks * 3;
-constexpr BYTE kOrange[4]{0xFF, 0x66, 0x00, 0xFF};
-constexpr BYTE kRed[4]{0xFF, 0x00, 0x00, 0xFF};
+// Each arrow animates three model instances from +0xC4. An instance tint at +0x28 is RGB plus a blend weight: the
+// General shader mixes the lit halo toward RGB by that weight. The stock 0x88 leaves about half the white halo showing.
+constexpr DWORD kArrowModels = 0xC4;
+constexpr DWORD kModelTint = 0x28;
+constexpr BYTE kOrange[4]{0xFF, 0x66, 0x00, 0x88};
+constexpr BYTE kRed[4]{0xFF, 0x00, 0x00, 0xF0};
+constexpr DWORD kDestinationColour = 2;
 
 struct ArrowSlot
 {
@@ -982,12 +986,12 @@ bool PlaceArrow(BYTE* guide, float dt, BYTE* slot, DWORD segment, float paramete
     }
 }
 
-void TintArrow(BYTE* arrow, const BYTE* colour)
+void TintArrow(BYTE* arrow, const BYTE (&colour)[4])
 {
     __try
     {
-        using Tint = void(__thiscall*)(BYTE*, const BYTE*);
-        reinterpret_cast<Tint>(Va(kTintArrow))(arrow, colour);
+        for (unsigned i = 0; i < 3; ++i)
+            std::memcpy(*reinterpret_cast<BYTE**>(arrow + kArrowModels + i * 4) + kModelTint, colour, 4);
     }
     __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
     {
@@ -1051,13 +1055,14 @@ public:
                 }
         wrongWay.Update(playerX, playerZ, dt, nearest ? nearest->forwardX : 0.0f, nearest ? nearest->forwardZ : 0.0f);
         const bool away = wrongWayArrows && wrongWay.Away();
-        if (away != tinted)
+        if (away != wasAway)
         {
             char message[160];
-            sprintf_s(message, "GPS arrows turned %s. Speed %.1f m/s, heading cosine %.2f, nearest arrow %.0f m.",
-                away ? "red for travel against the route" : "back to the stock colour", wrongWay.Speed(), wrongWay.Heading(),
+            sprintf_s(message, "GPS travel %s the route. Speed %.1f m/s, heading cosine %.2f, nearest arrow %.0f m.",
+                away ? "turned against" : "no longer runs against", wrongWay.Speed(), wrongWay.Heading(),
                 nearest ? best : -1.0f);
             Log(message);
+            wasAway = away;
         }
 
         const int seconds = lookAheadSeconds;
@@ -1066,8 +1071,7 @@ public:
         else
             HideExtras();
 
-        Tint(stock, away);
-        tinted = away;
+        Tint(stock, away, playerX, playerZ);
         LogStatus(now, static_cast<float>(seconds));
     }
 
@@ -1099,7 +1103,8 @@ private:
     DWORD anchorSegment{0xFFFF};
     float anchorParameter{};
     int direction{};
-    bool created{}, creationFailed{}, tinted{};
+    std::vector<BYTE*> red, nextRed;
+    bool created{}, creationFailed{}, wasAway{};
     float range{}, speed{};
     ULONGLONG updated{}, nextStatus{};
 
@@ -1246,14 +1251,35 @@ private:
         }
     }
 
-    void Tint(const std::array<ArrowSlot, 3>& stock, bool away)
+    /// <summary>Turns the arrows ahead that point back at the player red while travelling against the route.</summary>
+    /// <remarks>Arrows behind the player keep the stock orange, and the green destination arrow stays green.</remarks>
+    void Tint(const std::array<ArrowSlot, 3>& stock, bool away, float playerX, float playerZ)
     {
-        if (!away && !tinted)
+        if (!away && red.empty())
             return;
+        nextRed.clear();
         const auto apply = [&](const ArrowSlot& slot) {
-            // Colour 2 marks the destination and stays green.
-            if (slot.placed && slot.colour != 2)
-                TintArrow(slot.arrow, away ? kRed : kOrange);
+            if (!slot.placed || slot.colour == kDestinationColour)
+                return;
+            const auto course = maptools::Course(playerX, playerZ, wrongWay.VelocityX(), wrongWay.VelocityZ(), slot.x, slot.z,
+                slot.forwardX, slot.forwardZ);
+            const bool now = away && course.oncoming;
+            const bool before = std::ranges::find(red, slot.arrow) != red.end();
+            // Placement restores the stock tint, so red is written every frame.
+            if (now)
+            {
+                TintArrow(slot.arrow, kRed);
+                nextRed.push_back(slot.arrow);
+            }
+            else if (before)
+                TintArrow(slot.arrow, kOrange);
+            if (now != before && mapLog.Enabled())
+            {
+                char message[160];
+                sprintf_s(message, "GPS arrow at (%.0f, %.0f) turned %s. %.0f m %s, facing cosine %.2f.", slot.x, slot.z,
+                    now ? "red" : "orange", std::fabs(course.along), course.along > 0.0f ? "ahead" : "behind", course.facing);
+                Log(message);
+            }
         };
         for (const auto& slot : stock)
             apply(slot);
@@ -1263,6 +1289,7 @@ private:
             if (extra.slot && ReadSlot(extra.slot, slot))
                 apply(slot);
         }
+        red.swap(nextRed);
     }
 
     void LogStatus(ULONGLONG now, float seconds)
@@ -1276,10 +1303,10 @@ private:
             shown += extra.shown;
             eligible += extra.eligible;
         }
-        char message[224];
+        char message[256];
         sprintf_s(message, "GPS arrows: look-ahead %.0f s, %.0f m at %.1f m/s. %u of %u extra arrows shown, %u placed ahead. "
-            "Heading cosine %.2f, %s.", seconds, range, speed, shown, kExtraArrows, eligible, wrongWay.Heading(),
-            wrongWay.Away() ? "against the route" : "along the route");
+            "Heading cosine %.2f, %s, %zu red.", seconds, range, speed, shown, kExtraArrows, eligible, wrongWay.Heading(),
+            wrongWay.Away() ? "against the route" : "along the route", red.size());
         Log(message);
     }
 };

@@ -85,6 +85,18 @@ float WrongWay::Speed() const
     return std::hypot(velocityX, velocityZ);
 }
 
+ArrowCourse Course(float playerX, float playerZ, float velocityX, float velocityZ, float arrowX, float arrowZ,
+    float forwardX, float forwardZ)
+{
+    const float speed = std::hypot(velocityX, velocityZ);
+    const float length = std::hypot(forwardX, forwardZ);
+    if (!(speed > 0.0f) || !(length > 0.0f))
+        return {};
+    const float along = ((arrowX - playerX) * velocityX + (arrowZ - playerZ) * velocityZ) / speed;
+    const float facing = (forwardX * velocityX + forwardZ * velocityZ) / (speed * length);
+    return {along, facing, along > 0.0f && facing < 0.0f};
+}
+
 ChainStep Classify(const void* nearest, const void* previous, const void* ahead, const void* behind, bool anchorMoved)
 {
     if (!previous)
