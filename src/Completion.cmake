@@ -10,9 +10,9 @@ add_custom_command(OUTPUT "${catalog}"
         "${map_data}/JC2MapViewer/Settlements.xml"
     VERBATIM)
 add_custom_target(CompletionData DEPENDS "${catalog}")
-add_dependencies(JC2PanauMapTools CompletionData)
+add_dependencies(PanauMapTools CompletionData)
 install(FILES "${catalog}" "${map_data}/NOTICE.txt" "${map_data}/JC2MapViewer/License.txt"
-    DESTINATION JC2PanauMapTools)
+    DESTINATION PanauMapTools)
 
 if(BUILD_TESTING)
     add_executable(CompletionTests tests/CompletionTests.cpp src/Radar.cpp)

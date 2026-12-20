@@ -1,6 +1,6 @@
 {
   "requires": {
-    "JC2 Asset Composition": ">=0.8.0"
+    "Asset Composition": ">=0.27.3"
   },
   "category": "User Interface",
   "description": "Improve map zoom, markers, navigation and fast travel.",

@@ -1,10 +1,10 @@
 # Panau Map Tools
 
-Requires Steam Win32 Just Cause 2 and JC2 Asset Composition 0.11.0 or later.
+Requires Steam Win32 Just Cause 2 and Asset Composition 0.11.0 or later.
 
 1. Exit JC2. Disable older standalone and combined PDA packs. Move loose copies of `pda.blz` out of dropzone.
-2. Install JC2 Asset Composition and Panau Map Tools and deploy.
-3. Install Black Market Weapon Icons separately if wanted.
+2. Install Asset Composition and Panau Map Tools and deploy.
+3. Install Black Market Improvements separately if wanted.
 
 To uninstall, disable Panau Map Tools and redeploy.
 
@@ -14,7 +14,7 @@ To uninstall, disable Panau Map Tools and redeploy.
 
 Open **Mods > Panau Map Tools** in the main or pause menu. Change options with Left and Right and accept the changes. Restore Defaults resets the mod's settings. Map Markers, Map Controls, Travel and Diagnostics settings apply when you resume, except Fog of War. Restart JC2 to apply Fog of War and the Map Zoom settings, Frame Rate Fix, Edge Pan and Drag Over Icons.
 
-Previous INIs are imported when a profile has no saved settings. The game saves new settings under `JC2AssetComposition/config/<profile>/jc2.panau-map-tools.ini`.
+Previous INIs are imported when a profile has no saved settings. The game saves new settings under `AssetComposition/config/<profile>/jc2.panau-map-tools.ini`.
 
 ```ini
 [Map]
@@ -68,7 +68,7 @@ FogOfWar=1
 - `FogOfWar` reveals remaining targets above 50% location completion. Dots reach full brightness at 85%. Zoom in to fade the location icon and see the targets at their map positions.
 - With `FogOfWar=0`, discovered settlements show remaining targets even at 0% completion. With `CloserZoom=0`, zoom through the last 20% of the original range to reveal dots.
 
-Green collectible dots brighten faster than red destructible dots. The map shows up to 128 nearby dots at once. Only locations with visible settlement targets fade. Missions and races keep their icons. Enable Diagnostic Logging in the Mods menu and resume to collect `JC2PanauMapTools.log` and `JC2AssetComposition.log` for troubleshooting. A `Chained to it` line names a hook another mod placed first. Both mods keep running.
+Green collectible dots brighten faster than red destructible dots. The map shows up to 128 nearby dots at once. Only locations with visible settlement targets fade. Missions and races keep their icons. Enable Diagnostic Logging in the Mods menu and resume to collect `PanauMapTools.log` and `AssetComposition.log` for troubleshooting. A `Chained to it` line names a hook another mod placed first. Both mods keep running.
 
 ## Mods Menu Checks
 
@@ -101,13 +101,13 @@ Green collectible dots brighten faster than red destructible dots. The map shows
 - With `BridgeLimbos=2`, check pink dots mark bridges. Fly under one, reopen the PDA and send the "Bridge Limbos remain" log count before and after.
 - With `FactionItems=2`, approach a faction item away from other collectibles. Check the radar signal bars appear and rise as you get closer. Turn Faction Item Signal off in the pause menu, resume and check the bars disappear.
 - Start a mission with an objective on the radar. Open the PDA and check a yellow dot marks it at full zoom out and when zoomed in. Complete the objective and check the dot moves or clears within a second. Turn Objective Markers off, resume and check the dot is gone.
-- With Diagnostic Logging on, open the PDA during a mission and send the "Radar-only map icons" lines from `JC2PanauMapTools.log`, especially if an objective has no dot or a dot is not an objective.
+- With Diagnostic Logging on, open the PDA during a mission and send the "Radar-only map icons" lines from `PanauMapTools.log`, especially if an objective has no dot or a dot is not an objective.
 - With `OutsideItems=1`, find a pickup outside a settlement near a discovered settlement. Check a green dot appears there and the settlement icon does not fade because of it. Collect it, reopen the PDA and check the dot is gone. With `OutsideItems=4`, check the dot appears only once the nearest settlement reaches 100%.
 - Change Faction Items in the pause menu and resume. Check the PDA dots and stock radar icons follow the new setting without a restart.
 - Turn Radar Dots off in the pause menu and resume. Check the dots leave the minimap within a second. Turn it back on and check they return.
 - Turn Show SAM Sites off in the pause menu and resume. Open the PDA and check the purple dots are gone. Turn it back on and check they return.
 - Turn Snap to Dots, Precise Hover, Fast Travel and Rooftop Markers off in the pause menu and resume. Check GPS markers no longer snap or sit on roofs, overlapping icons use stock selection and the Fast Travel button is hidden. Turn them back on and check each again.
-- Turn Diagnostic Logging on in the pause menu and resume. Check `JC2PanauMapTools.log` gains an "Applied saved settings" line and new entries. Turn it off and check the log stops growing.
+- Turn Diagnostic Logging on in the pause menu and resume. Check `PanauMapTools.log` gains an "Applied saved settings" line and new entries. Turn it off and check the log stops growing.
 - Raise your heat. Check radar dots hide during the heat animation and return afterwards.
 - Enable Radar Dots. Compare a nearby target with the PDA. Rotate the camera and drive past the target. Check that dots stay aligned, disappear at the rim and hide when you pause. Check again after a resolution change. Collect the item and check the dot clears within a second.
 - Zoom in on a settlement above 85% completion. Check the settlement icon fades out and dots appear. Collect a resource or destroy a marked target. Reopen the PDA and check that dot is gone.
@@ -117,7 +117,7 @@ Green collectible dots brighten faster than red destructible dots. The map shows
 - Place a GPS marker 2 km away along a road. Drive toward it at 50 km/h and check two or three arrows show ahead. Speed up past 150 km/h and check more arrows appear further ahead, 75 m apart, and fade in before you reach them. Slow down and check the far arrows fade out.
 - Drive past a turn on the GPS route, then turn around and drive back. Check the arrows ahead turn clearly red, glow included, within a second of heading against them. Check the arrows behind you stay orange and each red arrow turns orange once you pass it. Turn back or stop and check every arrow is orange again. Check the green destination arrow stays green. If an arrow has the wrong colour, send the "GPS travel" and "GPS arrow at" log lines.
 - Drive to within 300 m of the marker and check no extra arrows stack past the green destination arrow. Circle the marker and check the arrows do not flicker. With Diagnostic Logging on, send any "GPS route order" lines after the first.
-- With Diagnostic Logging on, send the "GPS arrows:" and "GPS arrow chain" lines from `JC2PanauMapTools.log` if arrows are missing, flicker or appear behind you.
+- With Diagnostic Logging on, send the "GPS arrows:" and "GPS arrow chain" lines from `PanauMapTools.log` if arrows are missing, flicker or appear behind you.
 - Set GPS Look-Ahead to Stock and Wrong Way Arrows off in the pause menu and resume. Check only the stock two orange arrows show and they never turn red. Remove the GPS marker and check every arrow fades out.
 - Exit JC2. Set `CursorZoom=0`, `CloserZoom=0`, `InvertWheel=0`, `FrameRateFix=0` and `FogOfWar=0`. Restart and check centered zoom, the original zoom limit, timing and direction, and dots at a discovered settlement with 0% completion.
 

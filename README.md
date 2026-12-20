@@ -15,7 +15,7 @@ Pan at the screen edges and drag empty space on the PDA and beacon drop maps. Sc
 | Yellow | Mission objective |
 | Pink | Bridge Limbo, a bridge not yet flown under |
 
-Enable Radar Dots to show nearby targets on the minimap. Requires JC2 Asset Composition 0.11.0 or later.
+Enable Radar Dots to show nearby targets on the minimap. Requires Asset Composition 0.11.0 or later.
 
 3D GPS arrows ahead of you turn red when you travel against them and show further ahead at speed.
 

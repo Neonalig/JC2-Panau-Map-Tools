@@ -163,7 +163,7 @@ void Configure()
     wrongWayArrows = settings.wrongWay;
     lookAheadSeconds = settings.lookAhead;
     arrivalRadius = static_cast<int>(GetPrivateProfileIntW(L"Map", L"ClearOnArrival", 75, config.c_str()));
-    mapLog.Begin((gameFolder / L"JC2PanauMapTools.log").c_str(), settings.logging);
+    mapLog.Begin((gameFolder / L"PanauMapTools.log").c_str(), settings.logging);
 }
 
 void Log(const char* message)

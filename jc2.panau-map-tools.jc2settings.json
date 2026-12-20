@@ -2,7 +2,7 @@
   "version": 1,
   "id": "jc2.panau-map-tools",
   "name": "Panau Map Tools",
-  "asi": "JC2PanauMapTools.asi",
+  "asi": "PanauMapTools.asi",
   "section": "Map",
   "legacy": "JC2PanauMapTools.ini",
   "frameworkVersion": "0.11.0",

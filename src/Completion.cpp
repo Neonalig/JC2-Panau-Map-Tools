@@ -503,7 +503,7 @@ maptools::Targets maptools::Remaining() noexcept
         if (!length || length >= MAX_PATH)
             return {};
         const auto game = std::filesystem::path(path).parent_path();
-        static const auto catalog = LoadCatalog(game / L"JC2PanauMapTools" / L"settlements.csv");
+        static const auto catalog = LoadCatalog(game / L"PanauMapTools" / L"settlements.csv");
         static const auto settlements = [] {
             std::unordered_set<DWORD> ids;
             for (const auto& row : catalog)
