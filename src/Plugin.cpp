@@ -79,6 +79,8 @@ std::atomic<bool> fastTravel{true};
 std::atomic<bool> rooftopMarkers{true};
 std::atomic<bool> wrongWayArrows{true};
 std::atomic<int> lookAheadSeconds{6};
+/// <remarks>Metres from the GPS marker at which arriving clears it. Zero keeps the marker.</remarks>
+std::atomic<int> arrivalRadius{75};
 std::mutex waypointLock;
 bool waypointNeedsSurface;
 bool mapGameplayReady;
@@ -160,6 +162,7 @@ void Configure()
     rooftopMarkers = settings.rooftop;
     wrongWayArrows = settings.wrongWay;
     lookAheadSeconds = settings.lookAhead;
+    arrivalRadius = static_cast<int>(GetPrivateProfileIntW(L"Map", L"ClearOnArrival", 75, config.c_str()));
     mapLog.Begin((gameFolder / L"JC2PanauMapTools.log").c_str(), settings.logging);
 }
 
@@ -386,6 +389,9 @@ void RefreshSettings()
     apply(fastTravel, settings.travel, "FastTravel");
     apply(rooftopMarkers, settings.rooftop, "RooftopMarkers");
     apply(wrongWayArrows, settings.wrongWay, "WrongWayArrows");
+    const auto arrival = static_cast<int>(GetPrivateProfileIntW(L"Map", L"ClearOnArrival", 75, config.c_str()));
+    if (arrivalRadius.exchange(arrival) != arrival)
+        changes += std::string(changes.empty() ? "" : ", ") + "ClearOnArrival=" + std::to_string(arrival);
     if (lookAheadSeconds.exchange(settings.lookAhead) != settings.lookAhead)
         changes += std::string(changes.empty() ? "" : ", ") + "GpsLookAhead=" + std::to_string(settings.lookAhead);
     if (filters)
@@ -502,6 +508,64 @@ void LogSettlements(const std::vector<maptools::SettlementStatus>& settlements)
     }
 }
 
+bool ReadArrival(float& ricoX, float& ricoZ, float& markX, float& markZ, bool& marked)
+{
+    __try
+    {
+        const auto* manager = *reinterpret_cast<const BYTE* const*>(image + 0xD8FB24);
+        const auto* player = manager ? *reinterpret_cast<const BYTE* const*>(manager + 0x3570) : nullptr;
+        const auto* actor = player ? *reinterpret_cast<const BYTE* const*>(player + 0x48) : nullptr;
+        const auto* map = *reinterpret_cast<const BYTE* const*>(image + kMap);
+        if (!actor || !map)
+            return false;
+        ricoX = *reinterpret_cast<const float*>(actor + 0x18C);
+        ricoZ = *reinterpret_cast<const float*>(actor + 0x194);
+        const auto* marker = map + 0x54;
+        marked = (*reinterpret_cast<const DWORD*>(marker + 0x30) & 4) != 0;
+        markX = *reinterpret_cast<const float*>(marker + 0x10);
+        markZ = *reinterpret_cast<const float*>(marker + 0x18);
+        return std::isfinite(ricoX) && std::isfinite(ricoZ);
+    }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+    {
+        return false;
+    }
+}
+
+/// Clears the GPS marker once Rico arrives within the arrival radius after being away from it.
+/// <remarks>Game window thread only. A marker placed within the radius waits until Rico has left it.</remarks>
+void CheckArrival()
+{
+    static bool tracking{}, armed{};
+    static float trackedX{}, trackedZ{};
+    const int radius = arrivalRadius.load();
+    float ricoX, ricoZ, markX, markZ;
+    bool marked{};
+    if (radius <= 0 || !ReadArrival(ricoX, ricoZ, markX, markZ, marked) || !marked)
+    {
+        tracking = false;
+        return;
+    }
+    if (!tracking || std::abs(markX - trackedX) > 1.0f || std::abs(markZ - trackedZ) > 1.0f)
+    {
+        tracking = true;
+        armed = false;
+        trackedX = markX;
+        trackedZ = markZ;
+    }
+    const float distance = std::hypot(ricoX - markX, ricoZ - markZ);
+    if (distance > radius + 25.0f)
+        armed = true;
+    else if (armed && distance <= radius)
+    {
+        tracking = false;
+        char message[160];
+        sprintf_s(message, RemoveWaypoint() ? "Cleared the GPS marker at (%.1f, %.1f) on arrival, %.0f m away." :
+            "Could not clear the GPS marker at (%.1f, %.1f) on arrival, %.0f m away.", markX, markZ, distance);
+        Log(message);
+    }
+}
+
 bool __cdecl PollMapState(const MSG*)
 {
     static ULONGLONG nextCompletion{};
@@ -509,6 +573,7 @@ bool __cdecl PollMapState(const MSG*)
         return true;
 
     RefreshSettings();
+    CheckArrival();
     const auto now = GetTickCount64();
     if (now >= nextCompletion)
     {

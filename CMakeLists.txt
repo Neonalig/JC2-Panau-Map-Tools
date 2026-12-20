@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(JC2PanauMapTools VERSION 0.1.42 LANGUAGES CXX)
+project(JC2PanauMapTools VERSION 0.1.43 LANGUAGES CXX)
 
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR "Build with MSVC for Win32.")

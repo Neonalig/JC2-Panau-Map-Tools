@@ -34,6 +34,7 @@ RadarDots=1
 FastTravel=1
 RooftopMarkers=1
 WrongWayArrows=1
+ClearOnArrival=75
 GpsLookAhead=6
 SnapToDots=1
 PreciseHover=1
@@ -59,6 +60,7 @@ FogOfWar=1
 - `SnapToDots=1` snaps GPS markers to the visible dot under the pointer between map icons, with the mouse or a controller. Faint dots are skipped. A snapped marker clears when its target is collected or destroyed.
 - `FastTravel=1` enables extraction from eligible settlement details.
 - `RooftopMarkers=1` places GPS markers on top of static scenery and updates distant markers as scenery loads.
+- `ClearOnArrival=75` removes the GPS marker once Rico comes within 75 m of it after being further away. Use 0, 30, 75 or 150.
 - `WrongWayArrows=1` turns the 3D GPS arrows ahead of you red while you travel against them at 11 km/h or more. Arrows behind you stay orange and the green destination arrow stays green.
 - `GpsLookAhead` shows extra 3D GPS arrows at the stock 75 m spacing up to the distance covered in that many seconds, at least 120 m and at most 750 m. Choose 0 for the stock two arrows, 4, 6 or 10.
 - `ShrinkIcons` only applies past the original zoom limit. At full zoom, markers target 70% of their on-screen size at that limit. Choose 0 for None, 1 for Player or 2 for Everything, including dots and waypoints.
@@ -118,3 +120,5 @@ Green collectible dots brighten faster than red destructible dots. The map shows
 - With Diagnostic Logging on, send the "GPS arrows:" and "GPS arrow chain" lines from `JC2PanauMapTools.log` if arrows are missing, flicker or appear behind you.
 - Set GPS Look-Ahead to Stock and Wrong Way Arrows off in the pause menu and resume. Check only the stock two orange arrows show and they never turn red. Remove the GPS marker and check every arrow fades out.
 - Exit JC2. Set `CursorZoom=0`, `CloserZoom=0`, `InvertWheel=0`, `FrameRateFix=0` and `FogOfWar=0`. Restart and check centered zoom, the original zoom limit, timing and direction, and dots at a discovered settlement with 0% completion.
+
+Clear GPS on Arrival: with logging on, place a GPS marker on a settlement 1 km away and travel there. Check the marker and route disappear within 75 m and the log shows "Cleared the GPS marker ... on arrival". Place a marker next to Rico and check it stays until you leave and come back. Set Off and check the marker stays.
