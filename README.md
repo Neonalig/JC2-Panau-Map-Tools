@@ -2,9 +2,7 @@
 
 ![Panau Map Tools](artwork/cover.png)
 
-Pan at the screen edges and drag empty space on the PDA and beacon drop maps. Scroll to zoom toward the cursor and find remaining settlement resources, destruction targets, faction items, pickups and targets outside settlements, Bridge Limbos and mission objectives. Configure the mod in JC2's Mods menu.
-
-[Install and test](INSTALL.md)
+Scroll to zoom towards the cursor. Drag to pan, even over an icon, or move the pointer to the edge of the PDA or beacon drop map. **Radar Dots** puts nearby targets on the minimap.
 
 | Dot | Meaning |
 | --- | --- |
@@ -15,17 +13,28 @@ Pan at the screen edges and drag empty space on the PDA and beacon drop maps. Sc
 | Yellow | Mission objective |
 | Pink | Bridge Limbo, a bridge not yet flown under |
 
-Enable Radar Dots to show nearby targets on the minimap. Requires Asset Composition 0.11.0 or later.
+**Fast Travel** appears in discovered settlement details once you unlock extraction. It works in free roam without heat. GPS arrows turn red when you travel against them and show further ahead at speed. Clear GPS on Arrival defaults to 75 m.
 
-3D GPS arrows ahead of you turn red when you travel against them and show further ahead at speed.
+You can use [Black Market Improvements](https://github.com/Neonalig/JC2-Black-Market-Improvements) alongside Panau Map Tools. Remove older combined PDA packs and loose copies of `pda.blz` first.
+
+## Installation
+
+Requires Steam Just Cause 2, a Win32 ASI loader and [Asset Composition](https://github.com/Neonalig/JC2-Asset-Composition). Install and deploy the ZIP through Vortex. Open **Mods > Panau Map Tools** in the main or pause menu. Restart after changing Fog of War, Map Zoom, Frame Rate Fix, Edge Pan or Drag Over Icons.
+
+- [Installation and testing](INSTALL.md)
+- [Find Just Cause 2 mods on Nexus Mods](https://www.nexusmods.com/games/justcause2/mods)
+- [Download Vortex](https://www.nexusmods.com/site/mods/1)
+- [MIT license](LICENSE)
 
 ## Build
 
-Use Python 3.10 or later, PowerShell 7.4 or later, CMake and Visual Studio with Win32 C++ support. Keep Asset Composition and Vortex Extension beside this project.
+Keep [Asset Composition](https://github.com/Neonalig/JC2-Asset-Composition) and [Vortex Extension](https://github.com/Neonalig/JC2-Vortex-Extension) beside this repository. Run from the parent folder with PowerShell 7.4+, Node.js, CMake and Visual Studio's Win32 C++ tools plus Python 3.10+.
 
 ```powershell
-& "../Vortex Extension/build-fomods.ps1" -Project "Panau Map Tools" -Configuration Release -GamePath "<game folder>"
+& './Vortex Extension/build-fomods.ps1' -Project 'Panau Map Tools' -GamePath "<game folder>"
 ```
+
+The ZIP goes in `releases/`.
 
 For a loose PDA bundle, edit `PanauMapTools.ini` or pass `--ini "<settings file>"`. Use `--source "<existing pda.blz>"` to compose with a modified PDA. Completion dots also require the ASI and catalog.
 

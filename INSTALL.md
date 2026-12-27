@@ -1,10 +1,10 @@
 # Panau Map Tools
 
-Requires Steam Win32 Just Cause 2 and Asset Composition 0.11.0 or later.
+Requires Steam Win32 Just Cause 2 and [Asset Composition](https://github.com/Neonalig/JC2-Asset-Composition).
 
 1. Exit JC2. Disable older standalone and combined PDA packs. Move loose copies of `pda.blz` out of dropzone.
 2. Install Asset Composition and Panau Map Tools and deploy.
-3. Install Black Market Improvements separately if wanted.
+3. Install [Black Market Improvements](https://github.com/Neonalig/JC2-Black-Market-Improvements) separately if wanted.
 
 To uninstall, disable Panau Map Tools and redeploy.
 
@@ -76,7 +76,7 @@ Green collectible dots brighten faster than red destructible dots. The map shows
 - Turn Fog of War off. Closer Zoom should appear. Choose a setting, leave the page and discard changes.
 - Reopen Panau Map Tools, change Cursor Zoom and accept it. Restart JC2 and check the PDA.
 - Restore Defaults, exit the page and discard. Repeat and accept. Restart and check the defaults.
-- With Vortex extension 0.1.39 or later, deploy another profile and check its settings are independent.
+- With [Vortex Extension](https://github.com/Neonalig/JC2-Vortex-Extension), deploy another profile and check its settings are independent.
 
 ## Gameplay Checks
 
