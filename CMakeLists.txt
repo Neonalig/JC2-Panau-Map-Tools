@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(PanauMapTools VERSION 1.1.49 LANGUAGES CXX)
+project(PanauMapTools VERSION 1.1.50 LANGUAGES CXX)
 
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR "Build with MSVC for Win32.")

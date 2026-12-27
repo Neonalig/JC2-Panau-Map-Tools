@@ -1,9 +1,11 @@
 """Report the stock HUD's heat alarm cover to the radar overlay."""
 
+import json
 from pathlib import Path
 import sys
 import tempfile
 
+import marker_atlas
 from pda_bundle import abc, abx, insert, jump, patch_bundle, patch_script, read_pc4
 
 MAIN_MENU = 0x481771EE
@@ -49,6 +51,16 @@ def stage(game, output):
         bundle = Path(folder) / "main_menu.blz"
         bundle.write_bytes(patch_bundle(stock, lambda data: patch_script(data, MINIMAP, edit), b"main_menu.agui"))
         stage_blz(stock, bundle, output, MOD, patches=True)
+
+    # The HUD loads pda_icons_dif before the PDA opens. Both copies need the same cells.
+    operation, delta = marker_atlas.operation(game, stock)
+    del operation["source_asset"]
+    mods = output / "AssetComposition" / "mods"
+    path = mods / (MOD + ".jc2mod.json")
+    manifest = json.loads(path.read_bytes())
+    manifest["contributions"][0]["operations"].append(operation)
+    (mods / MOD / (operation["payload_sha256"] + ".bin")).write_bytes(delta)
+    path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

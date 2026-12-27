@@ -469,6 +469,20 @@ def verify_atlas(game, result):
     source = marker_atlas.encode(Image.open(BytesIO(marker_atlas.source(game))))
     patched = decode(atlas + source, delta)
     assert patched == bundle_member(result, marker_atlas.ATLAS)
+    import heat_visibility
+    import json
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        heat_visibility.stage(game, Path(folder))
+        mods = Path(folder) / "AssetComposition" / "mods"
+        manifest = json.loads((mods / (heat_visibility.MOD + ".jc2mod.json")).read_bytes())
+        hud, = manifest["contributions"]
+        assert hud["asset"] == "main_menu.blz"
+        edit, = [item for item in hud["operations"] if item.get("member") == marker_atlas.ATLAS.decode()]
+        assert "source_asset" not in edit and edit == {k: v for k, v in op.items() if k != "source_asset"}
+        payload = (mods / heat_visibility.MOD / (edit["payload_sha256"] + ".bin")).read_bytes()
+        menu = marker_atlas.read_pc4(game, heat_visibility.MAIN_MENU)
+        assert decode(bundle_member(menu, marker_atlas.ATLAS) + source, payload) == patched
     # Replacing the source must replace every HUD tile without changing the glass.
     empty = decode(atlas + bytes(len(source)), delta)
     for offset, src, length, literal in marker_atlas.rows():
