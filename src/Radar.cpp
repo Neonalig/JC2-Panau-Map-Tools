@@ -112,7 +112,7 @@ RadarBadge Glass(unsigned tint, const RadarSprite* mask)
             }
             else if (y > 0)
                 rgb = y == 3 ? Mix(tint, 0xffffff, 65) : Mix(tint, 0x040820, 35 * y);
-            result.pixels[(y + 10) * RadarBadge::side + x + 10] = Color(rgb, alpha);
+            result.pixels[(y + RadarBadge::side / 2) * RadarBadge::side + x + RadarBadge::side / 2] = Color(rgb, alpha);
         }
     return result;
 }
@@ -194,14 +194,14 @@ unsigned maptools::Radar::Paint(const std::vector<Point>& points, Pixels& pixels
         if (marker.Native())
             continue;
         const auto* icon = style == MarkerStyle::Dots ? nullptr : RadarIcon(point.slot);
-        float blend = icon ? Fade(13, 25, marker.distance) * (1 - Fade(100, 113, marker.distance)) : 0;
+        float blend = icon ? Fade(18, 32, marker.distance) * (1 - Fade(92, 107, marker.distance)) : 0;
         float opacity = std::min(point.opacity, 1.0f) * alpha * Fade(5, 15, marker.distance) *
                         (1 - Fade(110, 119, marker.distance));
         const bool adaptive = blend > 0 && style == MarkerStyle::Adaptive;
         if (native || adaptive)
         {
             // Leave the stock faction and objective icons unobscured in every mode.
-            float separation = 26 * 26, clearance = 26 * 26;
+            float separation = RadarBadge::side * RadarBadge::side, clearance = separation;
             for (const auto& other : nearby)
             {
                 if (&other == &marker)
@@ -214,7 +214,7 @@ unsigned maptools::Radar::Paint(const std::vector<Point>& points, Pixels& pixels
                     separation = std::min(separation, squared);
             }
             opacity *= Fade(4, 12, std::sqrt(clearance));
-            blend *= Fade(13, 26, std::sqrt(std::min(separation, clearance)));
+            blend *= Fade(20, RadarBadge::side, std::sqrt(std::min(separation, clearance)));
         }
         if (!(opacity > 0))
             continue;

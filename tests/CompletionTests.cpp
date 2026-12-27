@@ -325,8 +325,19 @@ bool CheckMarkerStyles()
     view.Select(pair, 0, 0, -2000, 1);
     if (view.points.front().bubble != 0)
         return false;
+    pair[1].x = 300;
+    for (auto style : {MarkerStyle::Adaptive, MarkerStyle::Icons})
+    {
+        for (float z : {-8000.f, -6000.f, -4000.f, -2000.f})
+        {
+            view.Select(pair, 0, 0, z, 1, true, 1, style);
+            const float expected = z <= -6000 ? 0.f : z == -4000 ? 0.5f : 1.f;
+            if (view.points.size() != 2 || view.points[0].bubble != expected || view.points[1].bubble != expected)
+                return false;
+        }
+    }
     pair[1].slot = -1;
-    view.Select(pair, 0, 0, -39800, 1, false, 0, MarkerStyle::Icons);
+    view.Select(pair, 0, 0, -2000, 1, false, 0, MarkerStyle::Icons);
     if (view.points[0].bubble != 1 || view.points[1].bubble != 0)
         return false;
     pair[1].x = 1500;
@@ -452,7 +463,8 @@ bool CheckRadar(const char* game)
             const maptools::Point target{1832, 18384, Dot::Resource, 1, 0, 0, false, true, slot};
             if (!maptools::RadarIcon(slot) || view.Paint({target}, dots, MarkerStyle::Dots) != 1 ||
                 view.Paint({target}, icons, MarkerStyle::Icons) != 1 || dots == icons ||
-                view.Paint({target}, pixels) != 1 || pixels != icons)
+                view.Paint({target}, pixels) != 1 || pixels != icons ||
+                std::ranges::count_if(icons, [](auto pixel) { return pixel >> 24; }) <= 400)
                 return false;
             auto native = target;
             native.kind = Dot::Faction;

@@ -4,6 +4,7 @@ from marker_atlas import BUBBLES, BUBBLE_SIZE, BUBBLE_Y, GLASS_SIZE, GLASS_Y, WI
 from pda_bundle import abc, abx, BIAS, insert, jump
 
 
+INITIAL_MESHES = 768
 POOL = b"completion_dots"
 TEMPLATE = b"dot_template"
 PARENT = b"dot_parent"
@@ -33,12 +34,19 @@ def setup(code, keys):
     for index, slot in enumerate(BUBBLES):
         slots.extend([load(15, slot), load(16, index), abc("SETTABLE", 14, 15, 16)])
     return insert(code, 690, [
-        # Keep the stock clone arguments available after setup ends.
+        # Build the common pool alongside the stock icons. Keep the clone arguments for overflow.
         load(15, TEMPLATE), abc("SETTABLE", 2, 15, 12),
         load(15, PARENT), abc("SETTABLE", 2, 15, 13),
         load(15, OWNER), abc("SETTABLE", 2, 15, 0),
         load(15, VISIBLE), load(16, 0), abc("SETTABLE", 2, 15, 16),
         abc("NEWTABLE", 14), load(15, POOL), abc("SETTABLE", 2, 15, 14),
+        load(15, 0), load(16, INITIAL_MESHES), load(17, 1),
+        *loop(15, [
+            load(20, b"clone"), abc("SELF", 18, 12, 20),
+            abc("LOADBOOL", 20, 0), abc("MOVE", 21, 13), abc("MOVE", 22, 0),
+            abc("CALL", 18, 5, 2), abc("SETTABLE", 14, 15, 18),
+            load(19, b"active"), abc("LOADBOOL", 20, 0), abc("SETTABLE", 18, 19, 20),
+        ]),
         abc("NEWTABLE", 14), load(15, SLOTS), abc("SETTABLE", 2, 15, 14), *slots,
     ])
 
@@ -65,6 +73,7 @@ def update(code, keys, scale=()):
         return [
             abc("ADD", 30, 30, 29), abc("GETTABLE", 38, 24, 30), load(39, None),
             abc("EQ", 0, 38, 39), jump(len(clone)), *clone,
+            load(39, b"active"), abc("LOADBOOL", 40, 1), abc("SETTABLE", 38, 39, 40),
             load(39, b"opacity"), *opacity, abc("SETTABLE", 38, 39, 40),
             load(39, b"material"), abc("GETTABLE", 39, 38, 39),
             load(40, b"pda_icons_dif"), abc("GETTABLE", 39, 39, 40),
@@ -72,7 +81,6 @@ def update(code, keys, scale=()):
             load(40, b"scaleV"), abc("SETTABLE", 39, 40, 41),
             load(40, b"positionU"), abc("SETTABLE", 39, 40, column),
             load(40, b"positionV"), load(41, (WIDTH - y - size) / size), abc("SETTABLE", 39, 40, 41),
-            load(39, b"active"), abc("LOADBOOL", 40, 1), abc("SETTABLE", 38, 39, 40),
             load(39, b"position"), abc("GETTABLE", 39, 38, 39),
             load(41, b"set"), abc("SELF", 39, 39, 41),
             abc("MOVE", 41, 31), abc("MOVE", 42, 32), load(43, DEPTH), abc("CALL", 39, 5, 1),
@@ -107,6 +115,14 @@ def update(code, keys, scale=()):
             load(37, -6000), abc("LT", 0, 37, 18), jump(len(scale) + 2),
             load(37, (6000 + DEPTH) * PIXEL_SCALE), *scale, abc("MOVE", 25, 37),
         ]
+    trace = [
+        abc("MOVE", 31, 23), abc("MOVE", 32, 22), load(33, -6), abc("MOVE", 34, 30),
+        abc("GETTABLE", 35, 24, 29),
+        load(36, b"opacity"), abc("GETTABLE", 36, 35, 36),
+        load(37, b"scale"), abc("GETTABLE", 37, 35, 37),
+        load(38, b"x"), abc("GETTABLE", 37, 37, 38),
+        abc("MOVE", 35, 36), abc("MOVE", 36, 37), abc("CALL", 31, 6, 1),
+    ]
     refresh = [
         load(24, POOL), abc("GETTABLE", 24, 2, 24),
         load(25, 99), abc("SUB", 25, 25, 21),
@@ -116,6 +132,7 @@ def update(code, keys, scale=()):
         load(25, DEPTH), abc("SUB", 25, 25, 18), load(27, PIXEL_SCALE), abc("MUL", 25, 25, 27), *shrink,
         load(27, 0), abc("MOVE", 28, 26), load(29, 1), load(30, 0),
         *loop(27, draw),
+        load(31, 0), abc("LT", 0, 31, 30), jump(len(trace)), *trace,
         # Only retire the slots that disappeared since the previous frame.
         load(27, VISIBLE), abc("GETTABLE", 28, 2, 27), abc("SETTABLE", 2, 27, 30),
         abc("MOVE", 27, 30), load(29, 1), *loop(27, hide),

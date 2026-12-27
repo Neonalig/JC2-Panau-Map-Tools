@@ -23,7 +23,6 @@ Badges ReadBadges(const std::filesystem::path& game)
             U32(dds, 92) == 0xFF0000 && U32(dds, 96) == 0xFF00 && U32(dds, 100) == 0xFF &&
             U32(dds, 104) == 0xFF000000, "Invalid HUD icon atlas");
 
-    // Average 2x2 texels after premultiplying so transparent edges retain their colour.
     Badges result;
     for (unsigned i = 0; i < result.size(); ++i)
     {
@@ -31,17 +30,11 @@ Badges ReadBadges(const std::filesystem::path& game)
         for (int y = 0; y < RadarBadge::side; ++y)
             for (int x = 0; x < RadarBadge::side; ++x)
             {
-                unsigned alpha = 0, b = 0, g = 0, r = 0;
-                for (int delta : {0, 1, 512, 513})
-                {
-                    const auto pixel = dds.data() + 128 + (origin + y * 1024 + x * 2 + delta) * 4;
-                    alpha += pixel[3];
-                    b += pixel[0] * pixel[3];
-                    g += pixel[1] * pixel[3];
-                    r += pixel[2] * pixel[3];
-                }
-                result[i].pixels[y * RadarBadge::side + x] = ((alpha + 2) / 4 << 24) |
-                    ((r + 510) / 1020 << 16) | ((g + 510) / 1020 << 8) | ((b + 510) / 1020);
+                const auto pixel = dds.data() + 128 + (origin + y * 512 + x) * 4;
+                const unsigned alpha = pixel[3];
+                const auto channel = [alpha](unsigned value) { return (value * alpha + 127) / 255; };
+                result[i].pixels[y * RadarBadge::side + x] = (alpha << 24) |
+                    (channel(pixel[2]) << 16) | (channel(pixel[1]) << 8) | channel(pixel[0]);
             }
     }
     return result;

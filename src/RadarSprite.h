@@ -12,7 +12,7 @@ using RadarSprite = std::array<std::uint8_t, 32 * 32>;
 /// <summary>Premultiplied BGRA marker at radar resolution.</summary>
 struct RadarBadge
 {
-    static constexpr int side = 20;
+    static constexpr int side = 40;
     std::array<std::uint32_t, side * side> pixels{};
 };
 

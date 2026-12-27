@@ -15,7 +15,7 @@ Scroll to zoom towards the cursor. Drag to pan, even over an icon, or move the p
 
 Enable **All Remaining** to see uncollected items, destructibles, SAM sites and Bridge Limbos across Panau at every zoom. The map updates from live progress. Leave it off to set each category separately.
 
-**Map Markers** and **Radar Markers** each offer Dots, Icons and Adaptive. Adaptive uses stock HUD icons for parts, cash, chaos objects and colonels. Crowded markers shrink to glossy dots. The radar uses smaller icons and keeps the player arrow clear.
+**Map Markers** and **Radar Markers** each offer Dots, Icons and Adaptive. Zoom past the original map limit to reveal HUD icons for parts, cash, chaos objects and colonels. Adaptive keeps overlapping targets as dots. Radar icons stay clear of the player arrow.
 
 **Fast Travel** appears in discovered settlement details once you unlock extraction. It works in free roam without heat. GPS arrows turn red when you travel against them and show further ahead at speed. Clear GPS on Arrival defaults to 75 m.
 

@@ -1473,6 +1473,20 @@ int __cdecl GetMapPoint(void* state)
     static Markers markers;
     static std::mutex mutex;
     const float index = read(state, 2, -5.0f);
+    if (index == -6)
+    {
+        static std::atomic<ULONGLONG> nextTrace{};
+        const auto now = GetTickCount64();
+        auto next = nextTrace.load();
+        if (mapLog.Enabled() && now >= next && nextTrace.compare_exchange_strong(next, now + 1000))
+        {
+            char message[128];
+            sprintf_s(message, "PDA applied %.0f marker meshes. First mesh opacity %.2f, scale %.4f.",
+                read(state, 3, 0), read(state, 4, -1), read(state, 5, -1));
+            Log(message);
+        }
+        return 0;
+    }
     if (index == -3)
     {
         push(state, preciseHover ? 1.0f : 0.0f);

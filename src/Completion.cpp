@@ -622,19 +622,20 @@ void maptools::VisibleMarkers::Select(const std::vector<Point>& candidates, floa
 
     if (style == MarkerStyle::Dots)
         return;
-    if (style == MarkerStyle::Icons)
-    {
-        for (auto& point : points)
-            point.bubble = point.slot >= 0 ? 1.0f : 0.0f;
-        return;
-    }
 
     // Compare projected spacing at 1080p. Wide views can contain the entire world.
     const auto fade = [](float t) {
         t = std::clamp(t, 0.0f, 1.0f);
         return t * t * (3 - 2 * t);
     };
-    const float zoom = fade((z + 10500) / 4500);
+    constexpr float stockLimit = -6000, extendedLimit = -2000;
+    const float zoom = fade((z - stockLimit) / (extendedLimit - stockLimit));
+    if (style == MarkerStyle::Icons)
+    {
+        for (auto& point : points)
+            point.bubble = point.slot >= 0 ? zoom : 0.0f;
+        return;
+    }
     if (zoom <= 0)
         return;
     const float units = (depth - z) * (32768.0f / (39800 * 1080));

@@ -61,7 +61,7 @@ FogOfWar=1
 - `BridgeLimbos` controls blue dots for bridges you have not flown under yet. It uses the `FactionItems` choices.
 - `ObjectiveMarkers=1` adds yellow dots on the PDA and beacon map for mission objectives the radar shows. They stay visible at every zoom level.
 - `FactionSignal=1` makes the stock collectible signal bars on the radar also rise near faction items that `FactionItems` shows.
-- `MapMarkers` and `RadarMarkers` each accept 0 for glossy dots, 1 for icons or 2 for Adaptive. Icons identify each part type, cash, chaos objects and colonels. Adaptive fades crowded icons to dots and uses dots at wide map zoom. Radar icons also fade near the player and the rim. Both settings apply on resume.
+- `MapMarkers` and `RadarMarkers` each accept 0 for glossy dots, 1 for icons or 2 for Adaptive. Icons identify each part type, cash, chaos objects and colonels. Map icons appear beyond the original zoom limit and reach full opacity at maximum zoom. Adaptive keeps crowded markers as dots. Radar icons also fade near the player and the rim. Both settings apply on resume.
 - `RadarDots=1` adds nearby dots to the gameplay radar. Uses the same Fog of War, faction and SAM settings.
 - `PreciseHover=1` prefers the icon closest to the mouse when icons overlap.
 - `SnapToDots=1` snaps GPS markers to the visible dot under the pointer between map icons, with the mouse or a controller. Faint dots are skipped. A snapped marker clears when its target is collected or destroyed.

@@ -102,10 +102,14 @@ initial[0], initial[13] = object(), object()
 initial[12] = {b"clone": clone}
 execute(setup, initial, {}, setup_keys)
 pool = objects[dots.POOL]
-assert not pool and objects[dots.VISIBLE] == 0
+assert len(pool) == dots.INITIAL_MESHES and objects[dots.VISIBLE] == 0
 
 
 def point(game, index, *args):
+    if index == -6:
+        count, opacity, scale = args
+        assert count > 0 and opacity == pool[1][b"opacity"] and scale == pool[1][b"scale"][b"x"] > 0
+        return ()
     if index == 0:
         assert args == (120, -130, game.get("zoom", tools["CLOSE_Z"]), None, None, 99 - game["alpha"])
         return [game["count"]]
@@ -121,7 +125,7 @@ def check_cell(mesh, column, y, size):
     assert isclose(512 - (texture[b"positionV"] + 1) * size, y)
 
 
-peak = 0
+peak = dots.INITIAL_MESHES
 for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 6523), (0, 100, 5), (0, 0, 0)]:
     r = [None] * 54
     zoom = -39800 if alpha >= 99 else tools["CLOSE_Z"]
