@@ -67,31 +67,158 @@ bool maptools::Radar::Place(unsigned screenWidth, unsigned screenHeight, jc2::Pl
     return rect.width && rect.height && rect.x + rect.width <= screenWidth && rect.y + rect.height <= screenHeight;
 }
 
-unsigned maptools::Radar::Paint(const std::vector<Point>& points, Pixels& pixels) const
+namespace
+{
+using namespace maptools;
+
+float Fade(float low, float high, float value)
+{
+    const float t = std::clamp((value - low) / (high - low), 0.0f, 1.0f);
+    return t * t * (3 - 2 * t);
+}
+
+std::uint32_t Mix(std::uint32_t from, std::uint32_t to, unsigned weight)
+{
+    unsigned result = 0;
+    for (unsigned shift = 0; shift < 32; shift += 8)
+    {
+        const auto a = (from >> shift) & 255, b = (to >> shift) & 255;
+        result |= ((a * (255 - weight) + b * weight) / 255) << shift;
+    }
+    return result;
+}
+
+RadarBadge Glass(unsigned tint, const RadarSprite* mask)
+{
+    RadarBadge result;
+    for (int y = -8; y <= 8; ++y)
+        for (int x = -8; x <= 8; ++x)
+        {
+            const auto radius = std::hypot(static_cast<float>(x), static_cast<float>(y));
+            const auto glow = mask ? (*mask)[(15 + y) * 32 + 15 + x] : 0;
+            unsigned rgb = tint;
+            unsigned alpha = 255;
+            if (radius > 4.3f)
+            {
+                rgb = 0x08101a;
+                alpha = std::max<unsigned>(glow, static_cast<unsigned>(240 * (1 - Fade(4.8f, 6.1f, radius))));
+            }
+            else if (radius > 3.5f)
+                rgb = Mix(tint, 0xffffff, 135);
+            else if (y < 0)
+            {
+                const float glint = std::hypot(x + 1.3f, y + 1.9f);
+                rgb = Mix(tint, 0xffffff, static_cast<unsigned>(30 + 195 * (1 - Fade(0, 2, glint))));
+            }
+            else if (y > 0)
+                rgb = y == 3 ? Mix(tint, 0xffffff, 65) : Mix(tint, 0x040820, 35 * y);
+            result.pixels[(y + 10) * RadarBadge::side + x + 10] = Color(rgb, alpha);
+        }
+    return result;
+}
+
+const RadarBadge& DotImage(Dot kind)
+{
+    constexpr unsigned colors[] = {0xff3333, 0x10ff40, 0xc030ff, 0x58ffee, 0xffc800, 0x3080ff};
+    const auto make = [&](const RadarSprite* sprite) {
+        std::array<RadarBadge, std::size(colors)> dots{};
+        for (unsigned i = 0; i < dots.size(); ++i)
+            dots[i] = Glass(colors[i], sprite);
+        return dots;
+    };
+    const auto mask = RadarMask();
+    static const auto fallback = make(nullptr);
+    if (!mask)
+        return fallback[static_cast<unsigned>(kind)];
+    static const auto stock = make(mask);
+    return stock[static_cast<unsigned>(kind)];
+}
+
+struct Marker
+{
+    const Point* point;
+    float x, y, distance;
+
+    bool Native() const { return point->kind == Dot::Objective || point->kind == Dot::Faction; }
+};
+
+void Draw(const Marker& marker, const RadarBadge* icon, float blend, float opacity, Radar::Pixels& pixels)
+{
+    const auto& dot = DotImage(marker.point->kind);
+    const int left = static_cast<int>(std::round(marker.x)) - RadarBadge::side / 2;
+    const int top = static_cast<int>(std::round(marker.y)) - RadarBadge::side / 2;
+    const unsigned weight = static_cast<unsigned>(std::round(255 * blend));
+    const unsigned visibility = static_cast<unsigned>(std::round(255 * opacity));
+    for (int row = 0; row < RadarBadge::side; ++row)
+        for (int col = 0; col < RadarBadge::side; ++col)
+        {
+            const int index = row * RadarBadge::side + col;
+            auto color = dot.pixels[index];
+            if (icon && weight)
+                color = weight == 255 ? icon->pixels[index] : Mix(color, icon->pixels[index], weight);
+            if (!color || static_cast<unsigned>(top + row) >= Radar::side ||
+                static_cast<unsigned>(left + col) >= Radar::side)
+                continue;
+            if (visibility != 255)
+                color = Mix(0, color, visibility);
+            auto& dest = pixels[(top + row) * Radar::side + left + col];
+            if ((color >> 24) >= (dest >> 24))
+                dest = color;
+        }
+}
+}
+
+unsigned maptools::Radar::Paint(const std::vector<Point>& points, Pixels& pixels, MarkerStyle style) const
 {
     constexpr float half = side * 0.5f;
-    constexpr unsigned colors[] = {0xff3333, 0x10ff40, 0xc030ff, 0x58ffee, 0xffc800, 0xff40b0};
     pixels.fill(0);
-    unsigned count = 0;
+    std::vector<Marker> nearby;
+    bool native = false;
     for (const auto& point : points)
     {
         const float dx = (point.x - x) / range;
         const float dz = (point.y - z) / range;
-        // The stock radar already draws mission objectives.
-        if (point.kind == Dot::Objective || !(dx * dx + dz * dz < 0.93f * 0.93f && point.opacity > 0))
+        const float squared = dx * dx + dz * dz;
+        if (squared < 0.93f * 0.93f && point.opacity > 0)
+        {
+            nearby.push_back({&point, half + half * (cosine * dx - sine * dz),
+                              half + half * (sine * dx + cosine * dz), half * std::sqrt(squared)});
+            native |= nearby.back().Native();
+        }
+    }
+
+    unsigned count = 0;
+    for (const auto& marker : nearby)
+    {
+        const auto& point = *marker.point;
+        if (marker.Native())
             continue;
-        const int cx = static_cast<int>(std::round(half + half * (cosine * dx - sine * dz)));
-        const int cy = static_cast<int>(std::round(half + half * (sine * dx + cosine * dz)));
-        const auto opacity = static_cast<unsigned>(std::round(255 * alpha * std::min(point.opacity, 1.0f)));
-        const auto fill = Color(colors[static_cast<unsigned>(point.kind)], opacity);
-        const auto outline = Color(0x101010, opacity);
-        for (int row = -4; row <= 4; ++row)
-            for (int col = -4; col <= 4; ++col)
+        const auto* icon = style == MarkerStyle::Dots ? nullptr : RadarIcon(point.slot);
+        float blend = icon ? Fade(13, 25, marker.distance) * (1 - Fade(100, 113, marker.distance)) : 0;
+        float opacity = std::min(point.opacity, 1.0f) * alpha * Fade(5, 15, marker.distance) *
+                        (1 - Fade(110, 119, marker.distance));
+        const bool adaptive = blend > 0 && style == MarkerStyle::Adaptive;
+        if (native || adaptive)
+        {
+            // Leave the stock faction and objective icons unobscured in every mode.
+            float separation = 26 * 26, clearance = 26 * 26;
+            for (const auto& other : nearby)
             {
-                const int distance = row * row + col * col;
-                if (distance <= 16)
-                    pixels[(cy + row) * side + cx + col] = distance <= 9 ? fill : outline;
+                if (&other == &marker)
+                    continue;
+                const float dx = other.x - marker.x, dy = other.y - marker.y;
+                const float squared = dx * dx + dy * dy;
+                if (other.Native())
+                    clearance = std::min(clearance, squared);
+                else if (adaptive)
+                    separation = std::min(separation, squared);
             }
+            opacity *= Fade(4, 12, std::sqrt(clearance));
+            blend *= Fade(13, 26, std::sqrt(std::min(separation, clearance)));
+        }
+        if (!(opacity > 0))
+            continue;
+        Draw(marker, icon, blend, opacity, pixels);
         ++count;
     }
     return count;

@@ -30,13 +30,17 @@ def integer(value):
 
 
 def read_pda(game):
+    return read_pc4(game, PDA_HASH)
+
+
+def read_pc4(game, asset_hash):
     table = game / "archives_win32" / "pc4.tab"
     data = table.read_bytes()
     if data[:4] != b"\0\x08\0\0":
         raise ValueError("Unsupported Steam archive table")
-    matches = [(offset, size) for key, offset, size in iter_unpack("<III", data[4:]) if key == PDA_HASH]
+    matches = [(offset, size) for key, offset, size in iter_unpack("<III", data[4:]) if key == asset_hash]
     if len(matches) != 1 or not 0 < matches[0][1] <= LIMIT:
-        raise ValueError("Steam PDA bundle was not found")
+        raise ValueError(f"Steam bundle {asset_hash:08x} was not found")
     offset, size = matches[0]
     with table.with_suffix(".arc").open("rb") as archive:
         archive.seek(offset)
@@ -46,7 +50,7 @@ def read_pda(game):
     return content
 
 
-def patch_bundle(content, patch):
+def locate_member(content, member):
     if not content.startswith(SARC):
         stream = zlib.decompressobj()
         content = stream.decompress(content, LIMIT + 1)
@@ -68,10 +72,19 @@ def patch_bundle(content, patch):
         previous_end = start + length
         cursor = name_end + 8
 
-    found = [(field, start, size) for name, field, start, size in entries if name.lower() == b"pda.agui"]
+    found = [(field, start, size) for name, field, start, size in entries if name.lower() == member]
     if len(found) != 1:
-        raise ValueError("Expected one pda.agui member")
-    field, start, size = found[0]
+        raise ValueError(f"Expected one {member!r} member")
+    return content, entries, found[0]
+
+
+def bundle_member(content, member):
+    content, _, (_, start, size) = locate_member(content, member)
+    return content[start:start + size]
+
+
+def patch_bundle(content, patch, member=b"pda.agui"):
+    content, entries, (field, start, size) = locate_member(content, member)
     replacement = patch(content[start:start + size])
     growth = len(replacement) - size
     result = bytearray(content[:start] + replacement + content[start + size:])

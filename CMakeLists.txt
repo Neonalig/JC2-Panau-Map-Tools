@@ -1,12 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
-project(PanauMapTools VERSION 1.1.46 LANGUAGES CXX)
+project(PanauMapTools VERSION 1.1.48 LANGUAGES CXX)
 
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR "Build with MSVC for Win32.")
 endif()
 
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-add_library(PanauMapTools MODULE src/Plugin.cpp src/Completion.cpp src/Radar.cpp src/GpsArrows.cpp)
+add_library(PanauMapTools MODULE src/Plugin.cpp src/Completion.cpp src/Radar.cpp src/RadarSprite.cpp src/GpsArrows.cpp)
 target_compile_features(PanauMapTools PRIVATE cxx_std_20)
 target_compile_options(PanauMapTools PRIVATE /W4 /WX /permissive-)
 target_compile_definitions(PanauMapTools PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

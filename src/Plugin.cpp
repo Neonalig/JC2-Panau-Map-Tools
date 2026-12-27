@@ -1,10 +1,12 @@
 #include "Completion.h"
 #include "GpsArrows.h"
 #include "Radar.h"
+#include "HeatVisibility.h"
 #include "JC2Callbacks.h"
 #include "JC2Gameplay.h"
 #include "JC2GameplayPatches.h"
 #include "JC2Logging.h"
+#include "JC2Loading.h"
 #include "JC2Startup.h"
 #include "JC2Handlers.h"
 #include "JC2Workers.h"
@@ -19,6 +21,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <cwchar>
 #include <memory>
 #include <mutex>
@@ -46,8 +49,7 @@ constexpr DWORD kFilterCollector = 0x1EF990;
 constexpr DWORD kCollectorVtable = 0xAB4D74;
 constexpr DWORD kRemoveWaypoint = 0x412320;
 constexpr DWORD kMap = 0xD90C6C;
-constexpr DWORD kHeat = 0xD91710;
-constexpr DWORD kHeatDisplay = 0xD919B8;
+maptools::HeatVisibility heatCover;
 constexpr DWORD kRadarIconSite = 0x4FDCA1;
 constexpr DWORD kRadarIconHide = 0x4FDC74;
 constexpr DWORD kRadarIconKeep = 0x4FDCA6;
@@ -72,6 +74,8 @@ jc2::logging::Live mapLog;
 jc2::LiveSettings liveSettings{"jc2.panau-map-tools"};
 std::filesystem::path gameFolder;
 std::atomic<bool> radarEnabled{true};
+using maptools::MarkerStyle;
+std::atomic<MarkerStyle> mapStyle{MarkerStyle::Adaptive}, radarStyle{MarkerStyle::Adaptive};
 std::atomic<bool> factionSignal{true};
 std::atomic<bool> snapToDots{true};
 std::atomic<bool> preciseHover{true};
@@ -118,6 +122,7 @@ struct Settings
 {
     bool radar, signal, snap, hover, travel, rooftop, logging, wrongWay;
     int lookAhead;
+    MarkerStyle mapMarkers, radarMarkers;
 };
 
 std::filesystem::path SettingsPath()
@@ -128,6 +133,10 @@ std::filesystem::path SettingsPath()
 Settings ReadSettings(const std::filesystem::path& config)
 {
     const auto read = [&](const wchar_t* key) { return GetPrivateProfileIntW(L"Map", key, 1, config.c_str()) == 1; };
+    const auto style = [&](const wchar_t* key) {
+        const auto value = GetPrivateProfileIntW(L"Map", key, 2, config.c_str());
+        return value < 2 ? static_cast<MarkerStyle>(value) : MarkerStyle::Adaptive;
+    };
     // Older releases kept these two options in separate INIs.
     const auto legacy = [&](const wchar_t* key, const wchar_t* option) {
         const int fallback = GetPrivateProfileIntW(L"Map", key, 1, (gameFolder / option).c_str()) == 1;
@@ -140,7 +149,8 @@ Settings ReadSettings(const std::filesystem::path& config)
         legacy(L"RooftopMarkers", L"JC2PanauMapTools\\RooftopMarkers.ini"),
         jc2::logging::Enabled(config.c_str(), L"Map"),
         GetPrivateProfileIntW(L"Map", L"WrongWayArrows", 1, config.c_str()) != 0,
-        std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Map", L"GpsLookAhead", 6, config.c_str())), 0, 20)};
+        std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Map", L"GpsLookAhead", 6, config.c_str())), 0, 20),
+        style(L"MapMarkers"), style(L"RadarMarkers")};
 }
 
 void Configure()
@@ -155,6 +165,8 @@ void Configure()
     maptools::ConfigureFilters(config);
     const auto settings = ReadSettings(config);
     radarEnabled = settings.radar;
+    mapStyle = settings.mapMarkers;
+    radarStyle = settings.radarMarkers;
     factionSignal = settings.signal;
     snapToDots = settings.snap;
     preciseHover = settings.hover;
@@ -169,6 +181,25 @@ void Configure()
 void Log(const char* message)
 {
     mapLog.Write(message);
+}
+
+bool LoadTargets()
+{
+    try
+    {
+        jc2::SetLoadingProgress(0, "Reading Map Targets");
+        if (!maptools::LoadRadarSprite(gameFolder))
+            Log("Could not load the radar icon. Using plain dots.");
+        maptools::PrepareTargets(gameFolder, [](float fraction) { jc2::SetLoadingProgress(fraction); });
+        jc2::SetLoadingProgress(1.0f);
+        Log("Loaded completion targets from the world map.");
+        return true;
+    }
+    catch (const std::exception& error)
+    {
+        Log(error.what());
+        return false;
+    }
 }
 
 /// Returns where the CALL at a site leads, or stock when the site holds another instruction.
@@ -383,6 +414,10 @@ void RefreshSettings()
             changes += std::string(changes.empty() ? "" : ", ") + key + "=" + (next ? "1" : "0");
     };
     apply(radarEnabled, settings.radar, "RadarDots");
+    if (mapStyle.exchange(settings.mapMarkers) != settings.mapMarkers)
+        changes += std::string(changes.empty() ? "" : ", ") + "MapMarkers=" + std::to_string(static_cast<int>(settings.mapMarkers));
+    if (radarStyle.exchange(settings.radarMarkers) != settings.radarMarkers)
+        changes += std::string(changes.empty() ? "" : ", ") + "RadarMarkers=" + std::to_string(static_cast<int>(settings.radarMarkers));
     apply(factionSignal, settings.signal, "FactionSignal");
     apply(snapToDots, settings.snap, "SnapToDots");
     apply(preciseHover, settings.hover, "PreciseHover");
@@ -804,11 +839,11 @@ void __cdecl DrawRadar(const jc2::Canvas& canvas)
     }
     jc2::Placement rect{};
     const auto now = GetTickCount64();
-    if (!frame.points || now - frame.updated > 125 || !frame.view.Place(canvas.width, canvas.height, rect))
+    if (heatCover.Covered() || !frame.points || now - frame.updated > 125 || !frame.view.Place(canvas.width, canvas.height, rect))
         return;
     static maptools::Radar::Pixels pixels;
     static std::uint64_t revision{};
-    const auto count = frame.view.Paint(*frame.points, pixels);
+    const auto count = frame.view.Paint(*frame.points, pixels, radarStyle.load());
     const bool drawn = count && canvas.Draw(pixels.data(), frame.view.side, frame.view.side, ++revision, rect);
     static ULONGLONG nextLog{};
     if (mapLog.Enabled() && now >= nextLog)
@@ -834,51 +869,6 @@ bool ReadRadar(maptools::Radar& view, const BYTE* minimap)
     }
 }
 
-// TODO: Replace the heat timer with the stock radar state once the logged fields identify it.
-// The stock heat increase animation covers the radar without changing the minimap's visibility or alpha.
-bool HeatCoversRadar(const BYTE* minimap, ULONGLONG now)
-{
-    constexpr ULONGLONG animation = 3500;
-    static DWORD level = ~0u;
-    static ULONGLONG changed;
-    static std::array<DWORD, 6> previous{};
-    static ULONGLONG nextLog;
-    __try
-    {
-        const auto* heat = *reinterpret_cast<const BYTE* const*>(image + kHeat);
-        const auto* display = *reinterpret_cast<const BYTE* const*>(image + kHeatDisplay);
-        if (!heat)
-            return false;
-        const auto current = *reinterpret_cast<const DWORD*>(heat + 0x84);
-        if (level != ~0u && current != level)
-            changed = now;
-        level = current;
-        if (mapLog.Enabled())
-        {
-            const std::array<DWORD, 6> state{current, heat[0x1C0], minimap[0x94],
-                display ? *reinterpret_cast<const DWORD*>(display + 0x0C) : ~0u,
-                display ? *reinterpret_cast<const DWORD*>(display + 0x5C) : ~0u,
-                display ? *reinterpret_cast<const DWORD*>(display + 0x10) : ~0u};
-            if (state != previous && now >= nextLog)
-            {
-                char message[256];
-                sprintf_s(message, "Heat %u, timer flag %u, timer %.2f, radar alpha %u. Heat display state %08X, flags %08X, "
-                    "field 10 %08X, field 24 %08X, byte 3C %u.", current, heat[0x1C0], *reinterpret_cast<const float*>(heat + 0x1BC),
-                    minimap[0x94], state[3], state[4], state[5],
-                    display ? *reinterpret_cast<const DWORD*>(display + 0x24) : ~0u, display ? display[0x3C] : 0u);
-                Log(message);
-                previous = state;
-                nextLog = now + 100;
-            }
-        }
-    }
-    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
-    {
-        return false;
-    }
-    return changed && now - changed < animation;
-}
-
 void CaptureRadar(const BYTE* minimap)
 {
     static const bool subscribed = [] {
@@ -898,7 +888,7 @@ void CaptureRadar(const BYTE* minimap)
     // Only the game thread reads the save and minimap. Present receives an immutable snapshot.
     RadarFrame frame;
     const auto now = GetTickCount64();
-    if (jc2::ReadGameplayState(image).Interactive() && !HeatCoversRadar(minimap, now) && ReadRadar(frame.view, minimap))
+    if (jc2::ReadGameplayState(image).Interactive() && !heatCover.Covered() && ReadRadar(frame.view, minimap))
     {
         frame.updated = now;
         if (const auto completion = mapCompletion.load())
@@ -1426,7 +1416,7 @@ struct Markers
     ULONGLONG nextLog{};
     ULONGLONG updated{};
 
-    /// <param name="targets">False while the PDA hides settlement dots at wide zoom. Objectives remain.</param>
+    /// <param name="targets">False at wide zoom. Objectives and Always markers remain.</param>
     /// <param name="dots">Settlement dot opacity, 0 to 1.</param>
     void Update(float x, float y, float z, float small, float large, bool targets, float dots)
     {
@@ -1444,7 +1434,7 @@ struct Markers
         const auto width = *reinterpret_cast<const DWORD*>(image + kDisplayWidth);
         const auto height = *reinterpret_cast<const DWORD*>(image + kDisplayHeight);
         const float aspect = width && height ? static_cast<float>(width) / static_cast<float>(height) : 16.0f / 9.0f;
-        visible.Select(points, x, y, z, aspect, targets, dots);
+        visible.Select(points, x, y, z, aspect, targets, dots, mapStyle.load());
         const auto now = GetTickCount64();
         if (mapLog.Enabled() && now >= nextLog)
         {
@@ -1583,18 +1573,30 @@ int __cdecl GetMapPoint(void* state)
         return 1;
     }
     maptools::Point point{};
+    float opacity;
     {
         const std::lock_guard lock(mutex);
         const auto& visible = markers.visible.points;
         if (!(index >= 1 && index <= static_cast<float>(visible.size())) || index != std::floor(index))
             return 0;
         point = visible[static_cast<size_t>(index) - 1];
+        opacity = point.DrawOpacity(markers.visible.dotOpacity);
     }
     push(state, point.x);
     push(state, point.y);
     push(state, std::clamp(point.opacity, 0.0f, 1.0f));
     push(state, static_cast<float>(point.kind));
-    return 4;
+    push(state, 100 * std::clamp(opacity, 0.0f, 1.0f));
+    push(state, point.bubble);
+    push(state, static_cast<float>(point.slot));
+    return 7;
+}
+
+int __cdecl MapRadarCover(void* state)
+{
+    const auto read = reinterpret_cast<ReadNumber>(image + kReadNumber);
+    heatCover.Update(read(state, 2, 0));
+    return 0;
 }
 
 int __cdecl GetMapDelta(void* state)
@@ -1655,6 +1657,7 @@ void __cdecl RegisterMethods(void* state, const char* name, Method cursor)
     reinterpret_cast<Register>(nextRegister)(state, name, cursor);
     const auto add = reinterpret_cast<Register>(image + kRegisterMethod);
     add(state, "GetMapPointV2", GetMapPoint);
+    add(state, "MapRadarCover", MapRadarCover);
     add(state, "GetMapDelta", GetMapDelta);
     add(state, "CanMapExtract", CanMapExtract);
     Log("Registered the map markers, timing and extraction methods.");
@@ -1683,6 +1686,7 @@ extern "C" __declspec(dllexport) void __cdecl InitializeASI()
     FlushInstructionCache(GetCurrentProcess(), operand, sizeof(offset));
     Log("Installed the map marker callback.");
     Log(InstallWaypointSurface() ? "Installed GPS surface placement." : "Could not install GPS surface placement.");
+    jc2::QueueLoadingJob(jc2::LoadingPhase::Startup, "PanauMapTools::LoadTargets", LoadTargets, StartupLog());
     jc2::QueueStartup("PanauMapTools::WatchMapState", WatchMapState, StartupLog());
     jc2::QueueStartup("PanauMapTools::InstallRadar", InstallRadar, StartupLog());
     jc2::QueueStartup("PanauMapTools::InstallRadarIconFilter", InstallRadarIconFilter, StartupLog());

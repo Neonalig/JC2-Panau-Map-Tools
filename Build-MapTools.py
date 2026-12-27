@@ -5,6 +5,7 @@ from configparser import ConfigParser
 from pathlib import Path
 from pda_bundle import abc, abx, insert, jump, patch_bundle, patch_script, read_pda
 import fast_travel
+import marker_atlas
 
 
 STOCK_MOUSE = "d0e68f2189b98bcd74f1c54452020e9d3a3eb9a5d5ae6fd576fc12a4e6db4958"
@@ -452,7 +453,7 @@ def map_controls(root, settings):
                       hide_stock_faction_icons(root.children[5])]
 
 
-def build(game, source, settings):
+def build_scripts(game, source, settings):
     def edit(data):
         data = patch_script(data, STOCK_MOUSE, mouse_controls)
         data = patch_script(data, STOCK_ICON_MOUSE, lambda root: icon_mouse(root, settings["DragOverIcons"]))
@@ -460,6 +461,10 @@ def build(game, source, settings):
         return patch_script(data, STOCK_MAP, lambda root: map_controls(root, settings))
 
     return patch_bundle(source.read_bytes() if source else read_pda(game), edit)
+
+
+def build(game, source, settings):
+    return marker_atlas.patch(game, build_scripts(game, source, settings))
 
 
 def main():

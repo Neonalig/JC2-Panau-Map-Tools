@@ -177,12 +177,12 @@ bool CheckObjectives()
     AddObjectives(points, progress);
     if (points.size() != 1 || points[0].kind != Dot::Objective || points[0].opacity != 1 || points[0].settlementTarget)
         return false;
-    // Objectives stay at wide zoom and take priority over nearer targets.
-    std::vector<maptools::Point> candidates(200, {0, 0, Dot::Resource, 1, 0, 0});
+    // Objectives stay at wide zoom.
+    std::vector<maptools::Point> candidates(6500, {0, 0, Dot::Resource, 1, 0, 0});
     candidates.push_back({100, 200, Dot::Objective, 1, 100, 200, false});
     maptools::VisibleMarkers visible;
     visible.Select(candidates, 0, 0, -39800, 1);
-    if (visible.points.size() != 128 || std::ranges::count(visible.points, Dot::Objective, &maptools::Point::kind) != 1)
+    if (visible.points.size() != 6501 || std::ranges::count(visible.points, Dot::Objective, &maptools::Point::kind) != 1)
         return false;
     visible.Select(candidates, 0, 0, -39800, 1, false);
     if (visible.points.size() != 1 || visible.points[0].kind != Dot::Objective || visible.Opacity(100, 200) != 0)
@@ -209,13 +209,8 @@ bool CheckObjectives()
     return view.Read(widget) && view.Paint({{1384, 18384, Dot::Objective, 1}}, pixels) == 0;
 }
 
-bool CheckOutsideItems(const std::vector<Entry>& catalog)
+bool CheckOutsideItems()
 {
-    const auto outside = std::ranges::count(catalog, 'O', &Entry::kind);
-    const auto row = std::ranges::find(catalog, 'O', &Entry::kind);
-    if (outside != 343 || row == catalog.end() || row->x != row->centerX || row->y != row->centerY)
-        return false;
-
     constexpr DWORD nearby = 5;
     constexpr DWORD distant = 6;
     Progress progress;
@@ -253,16 +248,8 @@ bool CheckOutsideItems(const std::vector<Entry>& catalog)
     return visible.points.size() == 1 && visible.Opacity(10, 10) == 0;
 }
 
-bool CheckOutsideTargets(const std::vector<Entry>& catalog)
+bool CheckOutsideTargets()
 {
-    const auto count = [&](char kind) { return std::ranges::count(catalog, kind, &Entry::kind); };
-    if (count('X') != 367 || count('Y') != 1 || count('S') != 2 || count('L') != 175)
-        return false;
-    for (const auto& row : catalog)
-        if (std::string_view("XYSL").find(row.kind) != std::string_view::npos &&
-            (row.settlement || row.x != row.centerX || row.y != row.centerY))
-            return false;
-
     constexpr DWORD nearby = 5;
     Progress progress;
     progress.centers = {{nearby, 10, 10}};
@@ -293,6 +280,60 @@ bool CheckOutsideTargets(const std::vector<Entry>& catalog)
     return points.empty() && remaining.targets == 1;
 }
 
+bool CheckAllRemaining()
+{
+    Progress progress;
+    const std::vector<Entry> rows{{1, 0, 'R', 0, 0}, {2, 0, 'B', 1, 2}, {3, 0, 'T', 2, 3}};
+    if (!Filter(rows, progress, true, ItemMode::Discovered).empty())
+        return false;
+    auto points = Filter(rows, progress, true, ItemMode::Always);
+    maptools::VisibleMarkers visible;
+    visible.Select(points, 0, 0, -39800, 1, false, 0);
+    if (visible.points.size() != 3 || !visible.Closest(0, 0, 1) || points.front().DrawOpacity(0) != 1)
+        return false;
+    progress.resources.insert(1);
+    progress.bits.insert(2);
+    progress.reveal[0] = 0;
+    if (Filter(rows, progress, true, ItemMode::Always).size() != 1 ||
+        Filter(rows, progress, true, ItemMode::Discovered).size() != 1 ||
+        !Filter(rows, progress, true, ItemMode::Completed).empty())
+        return false;
+    progress.completedSettlements.insert(0);
+    if (Filter(rows, progress, true, ItemMode::Completed).size() != 1)
+        return false;
+    progress.triggers.insert(3);
+    return Filter(rows, progress, true, ItemMode::Always).empty();
+}
+
+bool CheckMarkerStyles()
+{
+    using maptools::MarkerStyle;
+    maptools::VisibleMarkers view;
+    std::vector<maptools::Point> pair{{0, 0, Dot::Resource, 1, 0, 0, true, true, 25},
+        {100, 0, Dot::Destructible, 1, 0, 0, true, true, 13}};
+    view.Select(pair, 0, 0, -2000, 1);
+    if (view.points.size() != 2 || view.points[0].bubble != 1 || view.points[1].bubble != 1)
+        return false;
+    view.Select(pair, 0, 0, -2000, 1, true, 1, MarkerStyle::Dots);
+    if (view.points.front().bubble != 0)
+        return false;
+    pair[1].x = 40;
+    view.Select(pair, 0, 0, -2000, 1);
+    if (!(view.points[0].bubble > 0 && view.points[0].bubble < 1 && view.points[0].bubble == view.points[1].bubble))
+        return false;
+    pair[1].x = 10;
+    view.Select(pair, 0, 0, -2000, 1);
+    if (view.points.front().bubble != 0)
+        return false;
+    pair[1].slot = -1;
+    view.Select(pair, 0, 0, -39800, 1, false, 0, MarkerStyle::Icons);
+    if (view.points[0].bubble != 1 || view.points[1].bubble != 0)
+        return false;
+    pair[1].x = 1500;
+    view.Select(pair, 0, 0, -39800, 1, false, 0);
+    return view.points.front().bubble == 0;
+}
+
 bool CheckSnapping()
 {
     // At Z -2000 a dot 1000 units right of the camera is drawn over ground 1027.8 units right.
@@ -306,7 +347,7 @@ bool CheckSnapping()
     // Faint dots cannot be selected. The settlement dot fade applies to targets only.
     if (visible.Closest(0, 30, 15) || !(hit = visible.Closest(0, 205, 15)) || hit->kind != Dot::Objective)
         return false;
-    visible.Select(points, 0, 0, -2000, 2, true, 0.2f);
+    visible.Select(points, 0, 0, -2000, 2, true, 0.15f);
     return !visible.Closest(1027.8f, 0, 15) && visible.Closest(0, 205, 15);
 }
 
@@ -345,7 +386,7 @@ bool CheckMarkerOwners()
     std::vector<maptools::Point> candidates(128, point);
     candidates.push_back({1000, 0, Dot::Destructible, 1, 700, 0});
     visible.Select(candidates, 0, 0, -3400, 1);
-    if (visible.points.size() != 128 || visible.Opacity(700, 0) || visible.Opacity(-150, -100) != 0.75f)
+    if (visible.points.size() != 129 || visible.Opacity(700, 0) != 1 || visible.Opacity(-150, -100) != 0.75f)
         return false;
     visible.Select(candidates, 1000, 0, -3400, 1);
     return visible.Opacity(700, 0) == 1 && visible.nearest.distanceSquared == 0;
@@ -360,8 +401,16 @@ bool CheckClock()
         clock.Step(1206, 1000) == fallback && clock.Step(1210, 0) == fallback;
 }
 
-bool CheckRadar()
+bool CheckRadar(const char* game)
 {
+    if (game && *game)
+    {
+        if (!maptools::LoadRadarSprite(game))
+            return false;
+        const auto* mask = maptools::RadarMask();
+        if (!mask || (*mask)[0] || (*mask)[15 * 32 + 15] != 255 || (*mask)[16 * 32 + 16] != 253)
+            return false;
+    }
     BYTE widget[0x210]{}, parent[0x60]{};
     const auto ptr = reinterpret_cast<Address>(widget);
     Put(ptr + 0x70, reinterpret_cast<Address>(parent));
@@ -387,17 +436,37 @@ bool CheckRadar()
         return false;
     static maptools::Radar::Pixels pixels;
     const std::vector<maptools::Point> points{
-        {1832, 18384, Dot::Faction, 1}, {1384, 17936, Dot::Resource, 0.5f},
+        {1832, 18384, Dot::Limbo, 1}, {1384, 18384, Dot::Faction, 1}, {1384, 17936, Dot::Resource, 0.5f},
         {1384, 19280, Dot::Destructible, 1}, {1384, 18384, Dot::SAM, 0}};
-    if (view.Paint(points, pixels) != 2 || pixels[128 * 256 + 192] != 0xff58ffee ||
-        pixels[64 * 256 + 128] != 0x80088020)
+    if (view.Paint(points, pixels) != 2 || pixels[128 * 256 + 192] != 0xff3080ff ||
+        pixels[64 * 256 + 128] != 0x80088020 || pixels[128 * 256 + 128])
         return false;
+    if (maptools::RadarMask() && (!(pixels[128 * 256 + 197] >> 24) || pixels[128 * 256 + 201]))
+        return false;
+    if (game && *game)
+    {
+        using maptools::MarkerStyle;
+        static maptools::Radar::Pixels icons, dots;
+        for (int slot : {10, 13, 23, 24, 25, 26})
+        {
+            const maptools::Point target{1832, 18384, Dot::Resource, 1, 0, 0, false, true, slot};
+            if (!maptools::RadarIcon(slot) || view.Paint({target}, dots, MarkerStyle::Dots) != 1 ||
+                view.Paint({target}, icons, MarkerStyle::Icons) != 1 || dots == icons ||
+                view.Paint({target}, pixels) != 1 || pixels != icons)
+                return false;
+            auto native = target;
+            native.kind = Dot::Faction;
+            native.x += 84;
+            if (view.Paint({target, native}, pixels) != 1 || pixels != dots)
+                return false;
+        }
+    }
     Put(ptr + 0x158, 0.5f);
     Put(ptr + 0x160, 0.f);
     Put(ptr + 0xd8, 0.25f);
     widget[0x94] = 128;
     if (!view.Read(widget) || view.range != 1792 || view.Paint(points, pixels) != 3 ||
-        pixels[128 * 256 + 192] || pixels[160 * 256 + 128] != 0x802c8077 ||
+        pixels[128 * 256 + 192] || pixels[160 * 256 + 128] != 0x80184080 ||
         pixels[128 * 256 + 160] != 0x40044010 || pixels[128 * 256 + 64] != 0x80801919)
         return false;
     widget[0x94] = 0;
@@ -491,23 +560,44 @@ bool CheckClaimedBase()
 }
 }
 
+bool CheckCatalog(const std::filesystem::path& game)
+{
+    const auto catalog = MakeCatalog(jc2::ReadSettlements(game),
+        jc2::ReadWorldObjects(game, std::filesystem::absolute("test-cache/world-objects.bin"), nullptr));
+    const auto count = [&](char kind) { return std::ranges::count(catalog.entries, kind, &Entry::kind); };
+    if (catalog.entries.size() != 6252 || catalog.settlements.size() != 369 || !catalog.settlements.contains(0) ||
+        count('R') != 2181 || count('O') != 343 || count('B') != 2951 || count('I') != 49 || count('T') != 183 ||
+        count('X') != 367 || count('Y') != 1 || count('S') != 2 || count('L') != 175)
+        return false;
+    const auto badges = [&](int slot) { return std::ranges::count(catalog.entries, slot, &Entry::slot); };
+    if (badges(25) != 400 || badges(26) != 862 || badges(24) != 812 || badges(23) != 450 ||
+        badges(10) != 50 || badges(13) != 3318 || badges(-1) != 360)
+        return false;
+    Keys unique;
+    for (const auto& row : catalog.entries)
+    {
+        const auto oid = static_cast<DWORD>(row.key);
+        if (!unique.insert(row.key).second || oid == 0xFF07CBB3u ||
+            (row.kind == 'R' || row.kind == 'O') != (oid == 0x938A3A26u))
+            return false;
+        if (std::string_view("OXYSL").find(row.kind) != std::string_view::npos &&
+            (row.settlement || row.x != row.centerX || row.y != row.centerY))
+            return false;
+    }
+    return true;
+}
+
 int main(int argc, char** argv)
 {
-    if (argc != 2 || !LoadCatalog("missing.csv").empty())
+    const auto sample = MakeCatalog({{"test", "", "", 0, 30, 1, 0, 40, -10}},
+        {{1, 2, -12, 14, 0, 'R'}, {3, 4, -15, 10, 0, 'O'}});
+    if (sample.entries[0].key != 0x100000002ull || sample.entries[0].x != 16372 || sample.entries[0].y != 16398 ||
+        sample.entries[0].centerX != 16424 || sample.entries[0].centerY != 16374 ||
+        sample.entries[1].centerX != 16369 || sample.entries[1].centerY != 16394 || maptools::Remaining().valid)
         return 1;
-    const auto catalog = LoadCatalog(argv[1]);
-    if (catalog.size() != kCatalogSize)
+    if (argc > 1 && *argv[1] && !CheckCatalog(argv[1]))
         return 1;
-    unsigned pickups = 0;
-    for (const auto& row : catalog)
-    {
-        if ((row.kind == 'R' || row.kind == 'O') != (static_cast<DWORD>(row.key) == 0x938A3A26u))
-            return 6;
-        pickups += row.kind == 'R';
-        if (row.kind == 'F' || static_cast<DWORD>(row.key) == 0xFF07CBB3u)
-            return 6;
-    }
-    if (pickups != 2181 || !CheckFactionItems() || !CheckOutsideItems(catalog) || !CheckOutsideTargets(catalog) ||
+    if (!CheckFactionItems() || !CheckOutsideItems() || !CheckOutsideTargets() ||
         !CheckSettlementFilter() || !CheckClaimedBase())
         return 6;
     if (Reveal(0, 4, true) != 0 || Reveal(2, 4, true) != 0 || Reveal(3, 4, true) < 0.7f ||
@@ -525,9 +615,9 @@ int main(int argc, char** argv)
     if (filtered.size() != 2 || filtered[0].kind != Dot::Resource || filtered[0].x != 11 || filtered[1].kind != Dot::SAM ||
         filtered[0].centerX != 80 || filtered[0].centerY != 160)
         return 4;
-    if (!CheckMarkerOwners() || !CheckClock() || !CheckSnapping())
+    if (!CheckMarkerOwners() || !CheckClock() || !CheckSnapping() || !CheckAllRemaining() || !CheckMarkerStyles())
         return 5;
-    if (!CheckRadar())
+    if (!CheckRadar(argc > 1 ? argv[1] : ""))
         return 7;
     if (!CheckObjectives())
         return 8;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Completion.h"
+#include "RadarSprite.h"
 #include "JC2Canvas.h"
 #include <array>
 
@@ -16,6 +17,6 @@ struct Radar
 
     bool Read(const BYTE* minimap);
     bool Place(unsigned screenWidth, unsigned screenHeight, jc2::Placement& rect) const;
-    unsigned Paint(const std::vector<Point>& points, Pixels& pixels) const;
+    unsigned Paint(const std::vector<Point>& points, Pixels& pixels, MarkerStyle style = MarkerStyle::Adaptive) const;
 };
 }

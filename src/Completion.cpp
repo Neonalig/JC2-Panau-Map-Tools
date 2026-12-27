@@ -1,12 +1,15 @@
 #include "Completion.h"
+#include "Settlements.h"
+#include "WorldObjects.h"
 
 #include <Windows.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -20,12 +23,12 @@ using maptools::Dot;
 enum class ItemMode { Never, Discovered, Always, WithSettlementTargets, Completed };
 struct CompletionSettings {
     bool fog = true, showSAMs = true, objectives = true;
+    ItemMode settlement = ItemMode::WithSettlementTargets;
     ItemMode faction = ItemMode::Completed;
     ItemMode outside = ItemMode::Completed;
     ItemMode outsideTargets = ItemMode::Completed;
     ItemMode limbos = ItemMode::Completed;
 } completionSettings;
-constexpr size_t kCatalogSize = 6252;
 /// <summary>Static FSM state a SAM site enters when destroyed.</summary>
 constexpr Address kSAMDestroyedState = 0xD90918;
 
@@ -35,6 +38,7 @@ struct Entry
     DWORD settlement;
     char kind;
     float x, y, centerX, centerY;
+    int slot = -1;
 };
 
 struct Progress
@@ -62,24 +66,54 @@ struct OutsideCounts
     unsigned items{}, targets{}, limbos{};
 };
 
-std::vector<Entry> LoadCatalog(const std::filesystem::path& file)
+struct Catalog
 {
-    std::ifstream input(file);
     std::vector<Entry> entries;
-    Entry row{};
-    char a, b, c, d, e, f;
-    while (input >> std::hex >> row.key >> a >> row.settlement >> b >> row.kind >> c >> row.x >> d >> row.y
-                 >> e >> row.centerX >> f >> row.centerY)
+    std::unordered_set<DWORD> settlements;
+};
+
+Catalog targetsCatalog;
+std::atomic<bool> catalogReady{};
+
+// Stock target indicator cells in hud_tin_dif.dds.
+int MarkerSlot(const jc2::WorldObject& object)
+{
+    switch (object.pickupKind)
     {
-        if (a != ',' || b != ',' || c != ',' || d != ',' || e != ',' || f != ',' || entries.size() >= kCatalogSize ||
-            !(row.x >= 0 && row.x <= 32768 && row.y >= 0 && row.y <= 32768 &&
-              row.centerX >= 0 && row.centerX <= 32768 && row.centerY >= 0 && row.centerY <= 32768))
-            return {};
-        entries.push_back(row);
+    case jc2::PickupKind::Armor: return 25;
+    case jc2::PickupKind::Weapon: return 26;
+    case jc2::PickupKind::Vehicle: return 24;
+    case jc2::PickupKind::Cash: return 23;
+    default: break;
     }
-    if (entries.size() != kCatalogSize || !input.eof())
-        return {};
-    return entries;
+    switch (object.kind)
+    {
+    case 'I': case 'Y': return 10;
+    case 'B': case 'X': return 13;
+    default: return -1;
+    }
+}
+
+Catalog MakeCatalog(const std::vector<jc2::SettlementInfo>& settlements, const std::vector<jc2::WorldObject>& objects)
+{
+    Catalog result;
+    std::unordered_map<DWORD, const jc2::SettlementInfo*> centers;
+    for (const auto& site : settlements)
+    {
+        centers.emplace(site.id, &site);
+        result.settlements.insert(site.id);
+    }
+    result.entries.reserve(objects.size());
+    for (const auto& item : objects)
+    {
+        // Settlement zero is a real location. Only the target kind distinguishes outside items.
+        const bool inside = std::string_view("RBIT").find(item.kind) != std::string_view::npos;
+        const auto* site = inside ? centers.at(item.settlement) : nullptr;
+        result.entries.push_back({(Key{item.iid} << 32) | item.oid, item.settlement, item.kind,
+            item.x + 16384, item.z + 16384, (site ? site->x : item.x) + 16384, (site ? site->z : item.z) + 16384,
+            MarkerSlot(item)});
+    }
+    return result;
 }
 
 template<class T> T Read(Address address)
@@ -371,7 +405,7 @@ void AddFactionItems(std::vector<maptools::Point>& points, Progress& progress, I
         const float opacity = NearbyOpacity(progress, marker.x, marker.y, mode);
         if (opacity > 0.0f)
         {
-            points.push_back({marker.x, marker.y, Dot::Faction, opacity, marker.x, marker.y, false});
+            points.push_back({marker.x, marker.y, Dot::Faction, opacity, marker.x, marker.y, false, mode == ItemMode::Always});
             progress.shownFactionIcons.insert(marker.key);
         }
     }
@@ -415,7 +449,7 @@ OutsideCounts AddOutside(std::vector<maptools::Point>& points, const std::vector
         ++*count;
         const float opacity = NearbyOpacity(progress, row.x, row.y, mode);
         if (opacity > 0.0f)
-            points.push_back({row.x, row.y, kind, opacity, row.x, row.y, false});
+            points.push_back({row.x, row.y, kind, opacity, row.x, row.y, false, mode == ItemMode::Always, row.slot});
     }
     return remaining;
 }
@@ -426,13 +460,19 @@ void AddObjectives(std::vector<maptools::Point>& points, const Progress& progres
         points.push_back({marker.x, marker.y, Dot::Objective, 1.0f, marker.x, marker.y, false});
 }
 
-std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress& progress, bool showSAMs = false)
+std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress& progress, bool showSAMs = false,
+    ItemMode mode = ItemMode::WithSettlementTargets)
 {
     std::vector<maptools::Point> points;
     for (const auto& row : catalog)
     {
         const auto found = progress.reveal.find(row.settlement);
-        if (found == progress.reveal.end() || found->second <= 0)
+        const float opacity = mode == ItemMode::Always ? 1.0f :
+            mode == ItemMode::Never || found == progress.reveal.end() ? 0.0f :
+            mode == ItemMode::Discovered ? 1.0f :
+            mode == ItemMode::Completed ? (progress.completedSettlements.contains(row.settlement) ? 1.0f : 0.0f) :
+            found->second;
+        if (opacity <= 0)
             continue;
         const Keys* completed;
         Dot kind;
@@ -457,7 +497,7 @@ std::vector<maptools::Point> Filter(const std::vector<Entry>& catalog, Progress&
             ++progress.liveCompleted;
             continue;
         }
-        points.push_back({row.x, row.y, kind, found->second, row.centerX, row.centerY});
+        points.push_back({row.x, row.y, kind, opacity, row.centerX, row.centerY, true, mode == ItemMode::Always, row.slot});
     }
     return points;
 }
@@ -470,15 +510,20 @@ void maptools::ConfigureFog(const std::filesystem::path& config)
 
 bool maptools::ConfigureFilters(const std::filesystem::path& config)
 {
-    const auto mode = [&](const wchar_t* key) {
-        const auto value = GetPrivateProfileIntW(L"Map", key, static_cast<int>(ItemMode::Completed), config.c_str());
-        return value <= static_cast<unsigned>(ItemMode::Completed) ? static_cast<ItemMode>(value) : ItemMode::Completed;
+    const bool all = GetPrivateProfileIntW(L"Map", L"AllRemaining", 0, config.c_str()) != 0;
+    const auto mode = [&](const wchar_t* key, ItemMode fallback = ItemMode::Completed) {
+        if (all)
+            return ItemMode::Always;
+        const auto value = GetPrivateProfileIntW(L"Map", key, static_cast<int>(fallback), config.c_str());
+        return value <= static_cast<unsigned>(ItemMode::Completed) ? static_cast<ItemMode>(value) : fallback;
     };
     const CompletionSettings next{completionSettings.fog,
-        GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, config.c_str()) != 0,
+        all || GetPrivateProfileIntW(L"Map", L"ShowSAMs", 1, config.c_str()) != 0,
         GetPrivateProfileIntW(L"Map", L"ObjectiveMarkers", 1, config.c_str()) != 0,
+        mode(L"SettlementTargets", ItemMode::WithSettlementTargets),
         mode(L"FactionItems"), mode(L"OutsideItems"), mode(L"OutsideTargets"), mode(L"BridgeLimbos")};
-    const bool changed = next.faction != completionSettings.faction || next.outside != completionSettings.outside ||
+    const bool changed = next.settlement != completionSettings.settlement ||
+        next.faction != completionSettings.faction || next.outside != completionSettings.outside ||
         next.showSAMs != completionSettings.showSAMs || next.objectives != completionSettings.objectives ||
         next.outsideTargets != completionSettings.outsideTargets || next.limbos != completionSettings.limbos;
     completionSettings = next;
@@ -493,29 +538,25 @@ std::uint64_t maptools::IconKey(float x, float z)
     return static_cast<std::uint64_t>(a) << 32 | b;
 }
 
+void maptools::PrepareTargets(const std::filesystem::path& game, void (*progress)(float))
+{
+    targetsCatalog = MakeCatalog(jc2::ReadSettlements(game), jc2::ReadWorldObjects(game, progress));
+    catalogReady.store(true);
+}
+
 maptools::Targets maptools::Remaining() noexcept
 {
     Targets targets;
     try
     {
-        wchar_t path[MAX_PATH];
-        const auto length = GetModuleFileNameW(nullptr, path, MAX_PATH);
-        if (!length || length >= MAX_PATH)
+        if (!catalogReady.load())
             return {};
-        const auto game = std::filesystem::path(path).parent_path();
-        static const auto catalog = LoadCatalog(game / L"PanauMapTools" / L"settlements.csv");
-        static const auto settlements = [] {
-            std::unordered_set<DWORD> ids;
-            for (const auto& row : catalog)
-                if (row.settlement)
-                    ids.insert(row.settlement);
-            return ids;
-        }();
+        const auto& catalog = targetsCatalog.entries;
         Progress progress;
-        progress.settlements = settlements;
+        progress.settlements = targetsCatalog.settlements;
         if (catalog.empty() || !Snapshot(reinterpret_cast<Address>(GetModuleHandleW(nullptr)), completionSettings.fog, completionSettings.showSAMs, progress))
             return {};
-        targets.points = Filter(catalog, progress, completionSettings.showSAMs);
+        targets.points = Filter(catalog, progress, completionSettings.showSAMs, completionSettings.settlement);
         AddFactionItems(targets.points, progress, completionSettings.faction);
         const auto outside = AddOutside(targets.points, catalog, progress, completionSettings);
         targets.outsideRemaining = outside.items;
@@ -545,6 +586,14 @@ maptools::Targets maptools::Remaining() noexcept
     }
 }
 
+float maptools::Point::DrawOpacity(float zoom) const
+{
+    if (allZooms || kind == Dot::Objective)
+        return opacity;
+    const float faded = opacity * zoom;
+    return 0.99f * (kind == Dot::Resource ? faded * (1.4f - 0.4f * faded) : faded);
+}
+
 void maptools::Point::Center()
 {
     x -= 16384.0f;
@@ -554,9 +603,8 @@ void maptools::Point::Center()
 }
 
 void maptools::VisibleMarkers::Select(const std::vector<Point>& candidates, float x, float y, float z, float aspect, bool targets,
-    float dots)
+    float dots, MarkerStyle style)
 {
-    constexpr size_t maxDots = 128;
     points.clear();
     nearest = {};
     cameraX = x;
@@ -567,19 +615,49 @@ void maptools::VisibleMarkers::Select(const std::vector<Point>& candidates, floa
     const float halfHeight = -z * (16384.0f / 39800.0f);
     for (const auto& point : candidates)
     {
-        if (point.opacity > 0 && (targets || point.kind == Dot::Objective) &&
+        if (point.opacity > 0 && (targets || point.allZooms || point.kind == Dot::Objective) &&
             std::abs(point.x - x) <= halfHeight * aspect + 32 && std::abs(point.y - y) <= halfHeight + 32)
             points.push_back(point);
     }
-    if (points.size() > maxDots)
+
+    if (style == MarkerStyle::Dots)
+        return;
+    if (style == MarkerStyle::Icons)
     {
-        const auto distance = [x, y](const Point& p) {
-            return p.kind == Dot::Objective ? -1.0f : (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
-        };
-        std::nth_element(points.begin(), points.begin() + maxDots, points.end(),
-            [&](const auto& a, const auto& b) { return distance(a) < distance(b); });
-        points.resize(maxDots);
+        for (auto& point : points)
+            point.bubble = point.slot >= 0 ? 1.0f : 0.0f;
+        return;
     }
+
+    // Compare projected spacing at 1080p. Wide views can contain the entire world.
+    const auto fade = [](float t) {
+        t = std::clamp(t, 0.0f, 1.0f);
+        return t * t * (3 - 2 * t);
+    };
+    const float zoom = fade((z + 10500) / 4500);
+    if (zoom <= 0)
+        return;
+    const float units = (depth - z) * (32768.0f / (39800 * 1080));
+    const float reach = 36 * units;
+    std::vector<Point*> ordered;
+    ordered.reserve(points.size());
+    for (auto& point : points)
+    {
+        point.bubble = point.slot >= 0 ? zoom : 0.0f;
+        ordered.push_back(&point);
+    }
+    std::ranges::sort(ordered, {}, &Point::x);
+    for (auto a = ordered.begin(); a != ordered.end(); ++a)
+        for (auto b = a + 1; b != ordered.end() && (*b)->x - (*a)->x < reach; ++b)
+        {
+            const float dy = (*b)->y - (*a)->y;
+            if (std::abs(dy) >= reach)
+                continue;
+            const float spacing = std::hypot((*b)->x - (*a)->x, dy) / units;
+            const float mix = zoom * fade((spacing - 18) / 18);
+            (*a)->bubble = std::min((*a)->bubble, mix);
+            (*b)->bubble = std::min((*b)->bubble, mix);
+        }
 }
 
 const maptools::Point* maptools::VisibleMarkers::Closest(float x, float y, float radius) const
@@ -592,7 +670,7 @@ const maptools::Point* maptools::VisibleMarkers::Closest(float x, float y, float
     float limit = radius * scale * radius * scale;
     for (const auto& point : points)
     {
-        const float drawn = point.kind == Dot::Objective ? point.opacity : point.opacity * dotOpacity;
+        const float drawn = point.DrawOpacity(dotOpacity);
         if (drawn < minimumOpacity)
             continue;
         const float dx = point.x - planeX;

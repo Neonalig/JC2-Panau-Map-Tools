@@ -1,6 +1,6 @@
 {
   "requires": {
-    "Asset Composition": ">=0.27.3"
+    "Asset Composition": ">=1.32.0"
   },
   "category": "User Interface",
   "description": "Improve map zoom, markers, navigation and fast travel.",
@@ -9,8 +9,10 @@
     "script": "Build-MapTools.py",
     "id": "jc2.panau-map-tools",
     "needs": [
+      "vcpkg",
       "game"
     ],
+    "configure": ["-DJC2_GAME_PATH={game}"],
     "variants": {
       "file": "JC2PanauMapTools",
       "section": "Map",

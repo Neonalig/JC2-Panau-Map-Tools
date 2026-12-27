@@ -9,6 +9,7 @@ import sys
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 import completion_dots as dots
+import marker_atlas
 import fast_travel
 from pda_bundle import BIAS, OPCODES, abc, patch_bundle, patch_script, read_pda
 
@@ -81,6 +82,7 @@ def vector():
 
 
 def clone(mesh, active, parent, owner):
+    assert mesh is initial[12] and active is False and parent is initial[13] and owner is initial[0]
     return [{b"material": {b"pda_icons_dif": {}}, b"position": vector(), b"scale": vector()}]
 
 
@@ -96,41 +98,69 @@ update, update_keys = fragment(dots.update, 2021)
 objects = {}
 initial = [None] * 39
 initial[2] = objects
+initial[0], initial[13] = object(), object()
 initial[12] = {b"clone": clone}
-color = {b"new": lambda self, *rgb: [rgb]}
-execute(setup, initial, {b"Color": color}, setup_keys)
+execute(setup, initial, {}, setup_keys)
 pool = objects[dots.POOL]
-assert len(pool) == dots.POOL_SIZE * dots.KINDS and not any(dot[b"active"] for dot in pool.values())
+assert not pool and objects[dots.VISIBLE] == 0
 
 
 def point(game, index, *args):
     if index == 0:
-        # The plugin keeps only objectives once the settlement dot opacity reaches zero.
-        assert args == (120, -130, tools["CLOSE_Z"], None, None, 99 - game["alpha"])
+        assert args == (120, -130, game.get("zoom", tools["CLOSE_Z"]), None, None, 99 - game["alpha"])
         return [game["count"]]
-    return (index, -index, 0.5, (index + game["count"]) % dots.KINDS)
+    assert 1 <= index <= game["count"]
+    slot = game.get("slots", {}).get(index, -1)
+    return (index, -index, 0.5, (index + game["count"]) % dots.KINDS, index % 101, game.get("mix", 0), slot)
 
 
-for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 20), (0, 100, 5), (0, 0, 0)]:
+def check_cell(mesh, column, y, size):
+    texture = mesh[b"material"][b"pda_icons_dif"]
+    assert texture[b"scaleU"] == texture[b"scaleV"] == size / 512
+    assert texture[b"positionU"] * size == column * size
+    assert isclose(512 - (texture[b"positionV"] + 1) * size, y)
+
+
+peak = 0
+for menu, alpha, count in [(0, 0, 128), (11, 49, 3), (1, 0, 2), (0, 99, 6523), (0, 100, 5), (0, 0, 0)]:
     r = [None] * 54
-    r[2], r[6], r[14], r[15], r[18], r[21] = objects, menu, 120, -130, tools["CLOSE_Z"], alpha
-    execute(update, r, {dots.METHOD: point, "count": count, "alpha": alpha}, update_keys)
-    for slot, dot in pool.items():
-        resource, offset = divmod(slot - 1, dots.POOL_SIZE)
-        index = offset + 1
-        expected = index <= count and menu in (0, 11) and resource == (index + count) % dots.KINDS
+    zoom = -39800 if alpha >= 99 else tools["CLOSE_Z"]
+    r[2], r[6], r[14], r[15], r[18], r[21] = objects, menu, 120, -130, zoom, alpha
+    reused = pool.copy()
+    execute(update, r, {dots.METHOD: point, "count": count, "alpha": alpha, "zoom": zoom}, update_keys)
+    visible = count if menu in (0, 11) else 0
+    peak = max(peak, visible)
+    assert objects[dots.VISIBLE] == visible and len(pool) == peak
+    assert all(pool[index] is dot for index, dot in reused.items())
+    for index, dot in pool.items():
+        resource = (index + count) % dots.KINDS
+        expected = index <= visible
         assert dot[b"active"] == expected
         if expected:
-            assert dot[b"material"].get(b"diffuse") == (
-                (255, 0, 0), (16, 255, 64), (192, 48, 255), None, (255, 200, 0), (255, 64, 176))[resource]
-            opacity = 50 if resource == dots.OBJECTIVE else (99 - alpha) * 0.5
-            if resource == 1:
-                assert alpha >= 99 or opacity < dot[b"opacity"] <= 99
-                opacity *= 1 + 0.4 * (1 - opacity / 99)
-            assert isclose(dot[b"opacity"], opacity)
+            check_cell(dot, resource, dots.GLASS_Y, dots.GLASS_SIZE)
+            assert dot[b"opacity"] == index % 101
             assert dot[b"position"]["xyz"] == (index, -index, -54)
-            assert dot[b"material"][b"pda_icons_dif"] == {b"positionU": 0, b"positionV": 6}
 execute(update, r, {}, update_keys)
+
+for zoom in (-39800, -6000, -2000):
+    for mix in (0, 0.25, 0.5, 1, 0):
+        r = [None] * 54
+        r[2], r[6], r[14], r[15], r[18], r[21] = objects, 0, 120, -130, zoom, 0
+        slots = dict(enumerate(dots.BUBBLES, 1))
+        execute(update, r, {dots.METHOD: point, "count": 7, "alpha": 0, "zoom": zoom, "mix": mix, "slots": slots}, update_keys)
+        index = 0
+        for i in range(1, 8):
+            if mix < 1 or i == 7:
+                index += 1
+                check_cell(pool[index], (i + 7) % dots.KINDS, dots.GLASS_Y, dots.GLASS_SIZE)
+                assert pool[index][b"opacity"] == (i if i == 7 else i * (1 - mix))
+            if mix and i != 7:
+                index += 1
+                check_cell(pool[index], i - 1, dots.BUBBLE_Y, dots.BUBBLE_SIZE)
+                assert pool[index][b"opacity"] == i * mix
+                size = pool[index][b"scale"]["xyz"][0]
+                assert isclose(size * 100 * 1080 * 39800 / (32768 * (-54 - zoom)), 32)
+        assert index == objects[dots.VISIBLE] and not pool[index + 1][b"active"]
 
 
 def run(name, r, game, *args):
@@ -167,9 +197,9 @@ scaled, constants = fragment(lambda code, keys: dots.update(code, keys, tools["s
 r = [None] * 54
 r[2], r[6], r[14], r[15], r[18], r[21] = objects, 0, 120, -130, tools["CLOSE_Z"], 0
 execute(scaled, r, {dots.METHOD: point, "count": 9, "alpha": 0}, constants)
-for slot, size in ((513, dots.OBJECTIVE_SCALE), (642, 1.7), (3, 1.7), (132, 1.35)):
+for slot, size in ((1, dots.OBJECTIVE_PIXELS), (2, dots.DOT_PIXELS), (3, dots.DOT_PIXELS), (4, dots.PICKUP_PIXELS)):
     x, y, depth = pool[slot][b"scale"]["xyz"]
-    assert x == y and isclose(x, size * floor) and depth == 1
+    assert x == y and isclose(x, size * floor * (6000 + dots.DEPTH) * dots.PIXEL_SCALE) and depth == 1
 
 
 keys = Constants(type("Proto", (), {"constants": []}))
@@ -413,11 +443,44 @@ def verify_snapping(asset):
     return patch_script(asset, tools["STOCK_MAP"], inspect)
 
 
+def verify_atlas(game, result):
+    from io import BytesIO
+    from struct import unpack_from
+    from PIL import Image
+    from pda_bundle import bundle_member
+    sys.path.insert(0, str(root.parent / "Asset Composition/tools"))
+    from delta import decode
+    from stage_blz import blocks
+
+    stock = read_pda(game)
+    _, chunks = blocks(bundle_member(stock, b"pda.agui"))
+    mesh = chunks[117]
+    assert mesh[36:40] == b"mesh" and mesh[-4:] == chunks[2734][4:8]
+    assert unpack_from("<fff", chunks[2734], 40) == (-50, -50, 0)
+    assert unpack_from("<fff", chunks[2734], 296) == (50, 50, 0)
+    atlas = bundle_member(stock, marker_atlas.ATLAS)
+    assert not Image.open(BytesIO(atlas)).crop((0, 320, 240, 384)).getbbox()
+    op, delta = marker_atlas.operation(game, stock)
+    assert op["source_member"] == "hud_tin_dif.dds" and op["source_format"] == "dxt5"
+    source = marker_atlas.encode(Image.open(BytesIO(marker_atlas.source(game))))
+    patched = decode(atlas + source, delta)
+    assert patched == bundle_member(result, marker_atlas.ATLAS)
+    # Replacing the source must replace every HUD tile without changing the glass.
+    empty = decode(atlas + bytes(len(source)), delta)
+    for offset, src, length, literal in marker_atlas.rows():
+        if literal:
+            assert empty[offset:offset + length] == literal
+        else:
+            assert empty[offset:offset + length] == bytes(length)
+            assert patched[offset:offset + length] == source[src:src + length]
+
+
 if len(sys.argv) == 2:
     game = Path(sys.argv[1])
     patch_bundle(read_pda(game), verify_stock_zoom)
     patch_bundle(read_pda(game), verify_snapping)
-    assert tools["build"](game, None, tools["DEFAULTS"] | {"ShrinkIcons": 2})
+    verify_atlas(game, tools["build"](game, None, tools["DEFAULTS"] | {"ShrinkIcons": 2}))
+    print("PASS: PDA marker geometry, glass cells and six game-sourced HUD tiles.")
     print("PASS: stock arrow and icon instructions in all six zoom and shrink combinations.")
     print("PASS: mouse and controller GPS markers snap to dots.")
 print("PASS: dots, location opacity, timing, mouse controls and fast travel eligibility and dispatch.")

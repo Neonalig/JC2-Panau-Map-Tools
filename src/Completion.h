@@ -9,6 +9,8 @@ namespace maptools
 {
 enum class Dot { Destructible, Resource, SAM, Faction, Objective, Limbo };
 
+enum class MarkerStyle { Dots, Icons, Adaptive };
+
 struct Point
 {
     float x, y;
@@ -18,6 +20,11 @@ struct Point
     /// <summary>True when the point counts toward its settlement icon fade at centerX and centerY.</summary>
     bool settlementTarget = true;
 
+    bool allZooms = false;
+    int slot = -1;
+    float bubble = 0;
+
+    float DrawOpacity(float zoom) const;
     void Center();
 };
 
@@ -101,11 +108,11 @@ struct VisibleMarkers
     /// <summary>Settlement dot opacity of the last Select, 0 to 1. Objectives ignore it.</summary>
     float dotOpacity = 1.0f;
 
-    /// <summary>Keeps the points in view, objectives first, up to the PDA dot pool size.</summary>
-    /// <param name="targets">False keeps objectives only.</param>
+    /// <summary>Keeps all eligible points in view.</summary>
+    /// <param name="targets">False keeps objectives and markers set to Always.</param>
     /// <param name="dots">Settlement dot opacity the PDA multiplies target dots by, 0 to 1.</param>
     void Select(const std::vector<Point>& candidates, float x, float y, float z, float aspect, bool targets = true,
-        float dots = 1.0f);
+        float dots = 1.0f, MarkerStyle style = MarkerStyle::Adaptive);
     /// <summary>Finds the drawn dot under a ground point, as the camera sees it.</summary>
     /// <param name="x">Ground X the cursor points at.</param>
     /// <param name="y">Ground Y the cursor points at.</param>
@@ -122,11 +129,13 @@ struct MapClock
     float Step(std::int64_t now, std::int64_t frequency);
 };
 
+/// <summary>Loads completion targets once during startup.</summary>
+void PrepareTargets(const std::filesystem::path& game, void (*progress)(float));
 Targets Remaining() noexcept;
 /// <summary>Reads the FogOfWar setting.</summary>
 /// <remarks>Startup only. The PDA bundle bakes in the matching zoom limits.</remarks>
 void ConfigureFog(const std::filesystem::path& config);
-/// <summary>Reads the FactionItems, OutsideItems, OutsideTargets, BridgeLimbos, ObjectiveMarkers and ShowSAMs settings.</summary>
+/// <summary>Reads completion marker filters and the All Remaining override.</summary>
 /// <returns>True when any changed.</returns>
 /// <remarks>Call from the thread that calls Remaining.</remarks>
 bool ConfigureFilters(const std::filesystem::path& config);
